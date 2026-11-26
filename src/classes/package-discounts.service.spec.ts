@@ -56,6 +56,7 @@ const discount = (over: Record<string, unknown> = {}) => ({
   id: 'disc',
   childId: 'child-1',
   directionId: 'd1',
+  tariffId: null,
   type: PackageDiscountType.discount_amount,
   value: d('400'),
   validFrom: day('2026-11-26'),
@@ -69,6 +70,7 @@ const pkg = (over: Record<string, unknown> = {}) => ({
   id: 'p1',
   childId: 'child-1',
   directionId: 'd1',
+  tariffId: 'tp',
   chargeId: 'c-old',
   purchaseDate: day('2026-11-03'),
   renewedByAttendanceId: null,
@@ -197,6 +199,73 @@ describe('PackageDiscountsService', () => {
       expect(mockPrisma.packageDiscount.create).not.toHaveBeenCalled();
     });
 
+    it('scopes a discount to a package tariff of the direction', async () => {
+      mockPrisma.tariff.findUnique.mockResolvedValue({
+        id: 'tp',
+        institutionId: null,
+      });
+      await service.create('child-1', { ...dto, tariffId: 'tp' }, actor);
+
+      expect(mockPrisma.classGroup.findFirst).toHaveBeenCalledWith({
+        where: { directionId: 'd1', packageTariffId: 'tp', isActive: true },
+        select: { id: true },
+      });
+      expect(mockPrisma.packageDiscount.findMany).toHaveBeenCalledWith({
+        where: {
+          childId: 'child-1',
+          directionId: 'd1',
+          tariffId: 'tp',
+          voidedAt: null,
+        },
+      });
+      expect(
+        firstArg<{ data: Record<string, unknown> }>(
+          mockPrisma.packageDiscount.create,
+        ).data,
+      ).toMatchObject({ directionId: 'd1', tariffId: 'tp' });
+    });
+
+    it('checks overlaps only within the same direction and tariff', async () => {
+      await service.create('child-1', dto, actor);
+      expect(mockPrisma.packageDiscount.findMany).toHaveBeenCalledWith({
+        where: {
+          childId: 'child-1',
+          directionId: 'd1',
+          tariffId: null,
+          voidedAt: null,
+        },
+      });
+    });
+
+    it('refuses a tariff without a direction', async () => {
+      await expect(
+        service.create(
+          'child-1',
+          { ...dto, directionId: null, tariffId: 'tp' },
+          actor,
+        ),
+      ).rejects.toThrow('Tariff is not a package of this direction');
+    });
+
+    it('refuses a tariff the direction does not offer', async () => {
+      mockPrisma.tariff.findUnique.mockResolvedValue({
+        id: 'tp',
+        institutionId: null,
+      });
+      mockPrisma.classGroup.findFirst.mockResolvedValue(null);
+      await expect(
+        service.create('child-1', { ...dto, tariffId: 'tp' }, actor),
+      ).rejects.toThrow('Tariff is not a package of this direction');
+      expect(mockPrisma.packageDiscount.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses an unknown tariff', async () => {
+      mockPrisma.tariff.findUnique.mockResolvedValue(null);
+      await expect(
+        service.create('child-1', { ...dto, tariffId: 'tp' }, actor),
+      ).rejects.toThrow('Tariff not found');
+    });
+
     it('refuses an unknown direction', async () => {
       mockPrisma.direction.findUnique.mockResolvedValue(null);
       await expect(service.create('child-1', dto, actor)).rejects.toThrow(
@@ -272,6 +341,19 @@ describe('PackageDiscountsService', () => {
           },
         ),
       ).rejects.toThrow('Tariff not found');
+    });
+
+    it('ignores a discount for another tariff of the direction', async () => {
+      mockPrisma.tariff.findUnique.mockResolvedValue(pkg().tariff);
+      mockPrisma.packageDiscount.findMany.mockResolvedValue([
+        discount({ tariffId: 'tm' }),
+      ]);
+      const result = await service.price(
+        'child-1',
+        { directionId: 'd1', tariffId: 'tp', date: '2026-11-26' },
+        actor,
+      );
+      expect(result).toMatchObject({ price: '2100.00', discount: null });
     });
 
     it('returns the base price without a discount', async () => {
@@ -441,6 +523,15 @@ describe('PackageDiscountsService', () => {
     it('refuses a package of another direction', async () => {
       mockPrisma.package.findUnique.mockResolvedValue(
         pkg({ directionId: 'd2' }),
+      );
+      await expect(run()).rejects.toThrow(
+        'Discount does not apply to this package',
+      );
+    });
+
+    it('refuses a package of another tariff', async () => {
+      mockPrisma.packageDiscount.findUnique.mockResolvedValue(
+        discount({ tariffId: 'tm' }),
       );
       await expect(run()).rejects.toThrow(
         'Discount does not apply to this package',

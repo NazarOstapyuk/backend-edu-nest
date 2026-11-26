@@ -37,6 +37,7 @@ const mockPrisma = {
   enrollment: { count: jest.fn() },
   adaptationVisit: { count: jest.fn() },
   package: { count: jest.fn() },
+  packageDiscount: { count: jest.fn().mockResolvedValue(0) },
   classGroup: { count: jest.fn() },
   $transaction: jest.fn(),
 };
@@ -448,6 +449,22 @@ describe('TariffsService', () => {
         'Cannot delete: tariff is in use',
       );
       expect(mockPrisma.tariff.delete).not.toHaveBeenCalled();
+    });
+
+    it('refuses to delete a tariff with package discounts', async () => {
+      mockPrisma.tariff.findUnique.mockResolvedValue(tariff());
+      mockPrisma.enrollment.count.mockResolvedValue(0);
+      mockPrisma.adaptationVisit.count.mockResolvedValue(0);
+      mockPrisma.package.count.mockResolvedValue(0);
+      mockPrisma.classGroup.count.mockResolvedValue(0);
+      mockPrisma.packageDiscount.count.mockResolvedValueOnce(1);
+
+      await expect(service.delete('t1', admin)).rejects.toThrow(
+        'Cannot delete: tariff is in use',
+      );
+      expect(mockPrisma.packageDiscount.count).toHaveBeenCalledWith({
+        where: { tariffId: 't1' },
+      });
     });
 
     it('deletes an unused tariff with its prices', async () => {

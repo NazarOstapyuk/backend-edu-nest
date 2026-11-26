@@ -32,6 +32,7 @@ import { PackagesService } from './packages.service';
 
 const discountInclude = {
   direction: { select: { id: true, name: true } },
+  tariff: { select: { id: true, name: true } },
   createdBy: personSelect,
   voidedBy: personSelect,
 } satisfies Prisma.PackageDiscountInclude;
@@ -43,6 +44,7 @@ type LoadedDiscount = Prisma.PackageDiscountGetPayload<{
 const toDiscountView = (d: LoadedDiscount) => ({
   id: d.id,
   direction: d.direction,
+  tariff: d.tariff,
   type: d.type,
   value: formatMoney(d.value),
   validFrom: d.validFrom,
@@ -58,6 +60,7 @@ const toDiscountView = (d: LoadedDiscount) => ({
 const discountAudit = (d: {
   childId: string;
   directionId: string | null;
+  tariffId: string | null;
   type: PackageDiscountType;
   value: Prisma.Decimal;
   validFrom: Date;
@@ -66,6 +69,7 @@ const discountAudit = (d: {
 }) => ({
   childId: d.childId,
   directionId: d.directionId,
+  tariffId: d.tariffId,
   type: d.type,
   value: formatMoney(d.value),
   validFrom: isoDay(d.validFrom),
@@ -76,6 +80,7 @@ const discountAudit = (d: {
 const DISCOUNT_FIELDS = [
   'childId',
   'directionId',
+  'tariffId',
   'type',
   'value',
   'validFrom',
@@ -131,6 +136,14 @@ export class PackageDiscountsService {
       });
       if (!direction) throw new NotFoundException('Direction not found');
     }
+    const tariffId = dto.tariffId ?? null;
+    if (tariffId) {
+      if (!directionId)
+        throw new BadRequestException(
+          'Tariff is not a package of this direction',
+        );
+      await this.assertOffered(directionId, tariffId, user);
+    }
     const value = money(dto.value);
     if (!validValue(dto.type, value))
       throw new BadRequestException('Invalid discount value');
@@ -142,7 +155,7 @@ export class PackageDiscountsService {
     await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Child" WHERE id = ${childId} FOR UPDATE`;
       const existing = await tx.packageDiscount.findMany({
-        where: { childId, directionId, voidedAt: null },
+        where: { childId, directionId, tariffId, voidedAt: null },
       });
       if (
         existing.some((d) =>
@@ -154,6 +167,7 @@ export class PackageDiscountsService {
         data: {
           childId,
           directionId,
+          tariffId,
           type: dto.type,
           value,
           validFrom,
@@ -211,26 +225,11 @@ export class PackageDiscountsService {
     user: AuthenticatedUser,
   ) {
     await this.assertChild(childId, user);
-    const tariff = await this.prisma.tariff.findUnique({
-      where: { id: query.tariffId },
-      include: { prices: true },
-    });
-    if (!tariff) throw new NotFoundException('Tariff not found');
-    const ids = scopeIds(user);
-    if (tariff.institutionId && ids && !ids.includes(tariff.institutionId))
-      throw new NotFoundException('Tariff not found');
-    const offered = await this.prisma.classGroup.findFirst({
-      where: {
-        directionId: query.directionId,
-        packageTariffId: tariff.id,
-        isActive: true,
-      },
-      select: { id: true },
-    });
-    if (!offered)
-      throw new BadRequestException(
-        'Tariff is not a package of this direction',
-      );
+    const tariff = await this.assertOffered(
+      query.directionId,
+      query.tariffId,
+      user,
+    );
     const date = toDay(query.date);
     const base = priceOn(tariff.prices, date);
     if (!base) return { basePrice: null, price: null, discount: null };
@@ -238,6 +237,7 @@ export class PackageDiscountsService {
       this.prisma,
       childId,
       query.directionId,
+      tariff.id,
       date,
       base,
     );
@@ -252,6 +252,30 @@ export class PackageDiscountsService {
           }
         : null,
     };
+  }
+
+  private async assertOffered(
+    directionId: string,
+    tariffId: string,
+    user: AuthenticatedUser,
+  ) {
+    const tariff = await this.prisma.tariff.findUnique({
+      where: { id: tariffId },
+      include: { prices: true },
+    });
+    if (!tariff) throw new NotFoundException('Tariff not found');
+    const ids = scopeIds(user);
+    if (tariff.institutionId && ids && !ids.includes(tariff.institutionId))
+      throw new NotFoundException('Tariff not found');
+    const offered = await this.prisma.classGroup.findFirst({
+      where: { directionId, packageTariffId: tariff.id, isActive: true },
+      select: { id: true },
+    });
+    if (!offered)
+      throw new BadRequestException(
+        'Tariff is not a package of this direction',
+      );
+    return tariff;
   }
 
   private async plan(
@@ -279,7 +303,7 @@ export class PackageDiscountsService {
     if (!pkg || pkg.childId !== discount.childId)
       throw new NotFoundException('Package not found');
     if (pkg.voidedAt) throw new BadRequestException('Package is voided');
-    if (!discountCovers(discount, pkg.directionId))
+    if (!discountCovers(discount, pkg.directionId, pkg.tariffId))
       throw new BadRequestException('Discount does not apply to this package');
     if (!pkg.chargeId || !pkg.tariff)
       throw new BadRequestException('Package has no charge');

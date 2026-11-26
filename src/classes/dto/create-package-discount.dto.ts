@@ -16,6 +16,10 @@ export class CreatePackageDiscountDto {
   @IsUUID('4')
   directionId?: string | null;
 
+  @IsOptional()
+  @IsUUID('4')
+  tariffId?: string | null;
+
   @IsEnum(PackageDiscountType)
   type: PackageDiscountType;
 

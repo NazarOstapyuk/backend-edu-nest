@@ -1,5 +1,6 @@
 import { PackageDiscountType, Prisma } from '@prisma/client';
 import {
+  discountCovers,
   discountNote,
   discountedPrice,
   pickDiscount,
@@ -12,6 +13,7 @@ const dec = (v: string) => new Prisma.Decimal(v);
 const discount = (over: Partial<DiscountLike> = {}): DiscountLike => ({
   id: 'd1',
   directionId: 'dir-1',
+  tariffId: null,
   type: PackageDiscountType.discount_amount,
   value: dec('400'),
   validFrom: day('2026-11-01'),
@@ -58,26 +60,69 @@ describe('pickDiscount', () => {
       validFrom: day('2026-11-10'),
       validTo: day('2026-11-20'),
     });
-    expect(pickDiscount([d], 'dir-1', day('2026-11-09'))).toBeNull();
-    expect(pickDiscount([d], 'dir-1', day('2026-11-21'))).toBeNull();
-    expect(pickDiscount([d], 'dir-1', day('2026-11-20'))).toBe(d);
+    expect(pickDiscount([d], 'dir-1', 't-1', day('2026-11-09'))).toBeNull();
+    expect(pickDiscount([d], 'dir-1', 't-1', day('2026-11-21'))).toBeNull();
+    expect(pickDiscount([d], 'dir-1', 't-1', day('2026-11-20'))).toBe(d);
   });
 
   it('ignores voided discounts and other directions', () => {
     const voided = discount({ voidedAt: new Date() });
     const other = discount({ id: 'd2', directionId: 'dir-2' });
-    expect(pickDiscount([voided, other], 'dir-1', day('2026-11-15'))).toBe(
-      null,
-    );
+    expect(
+      pickDiscount([voided, other], 'dir-1', 't-1', day('2026-11-15')),
+    ).toBe(null);
   });
 
   it('prefers a direction discount over an all-directions one', () => {
     const all = discount({ id: 'all', directionId: null });
     const own = discount({ id: 'own', validFrom: day('2026-10-01') });
-    expect(pickDiscount([all, own], 'dir-1', day('2026-11-15'))?.id).toBe(
-      'own',
+    expect(
+      pickDiscount([all, own], 'dir-1', 't-1', day('2026-11-15'))?.id,
+    ).toBe('own');
+    expect(pickDiscount([all], 'dir-9', 't-1', day('2026-11-15'))?.id).toBe(
+      'all',
     );
-    expect(pickDiscount([all], 'dir-9', day('2026-11-15'))?.id).toBe('all');
+  });
+});
+
+describe('tariff scope', () => {
+  const piano = discount({ id: 'piano', tariffId: 't-piano' });
+  const dir = discount({ id: 'dir', validFrom: day('2026-11-10') });
+  const all = discount({
+    id: 'all',
+    directionId: null,
+    validFrom: day('2026-11-12'),
+  });
+
+  it('applies a tariff discount only to that tariff', () => {
+    expect(
+      pickDiscount([piano], 'dir-1', 't-piano', day('2026-11-15'))?.id,
+    ).toBe('piano');
+    expect(
+      pickDiscount([piano], 'dir-1', 't-mine', day('2026-11-15')),
+    ).toBeNull();
+    expect(pickDiscount([piano], 'dir-1', null, day('2026-11-15'))).toBeNull();
+  });
+
+  it('prefers tariff over direction over all', () => {
+    expect(
+      pickDiscount([all, dir, piano], 'dir-1', 't-piano', day('2026-11-15'))
+        ?.id,
+    ).toBe('piano');
+    expect(
+      pickDiscount([all, dir, piano], 'dir-1', 't-mine', day('2026-11-15'))?.id,
+    ).toBe('dir');
+    expect(
+      pickDiscount([all, piano], 'dir-1', 't-mine', day('2026-11-15'))?.id,
+    ).toBe('all');
+  });
+
+  it('covers packages by direction and tariff', () => {
+    expect(discountCovers(piano, 'dir-1', 't-piano')).toBe(true);
+    expect(discountCovers(piano, 'dir-1', 't-mine')).toBe(false);
+    expect(discountCovers(piano, 'dir-2', 't-piano')).toBe(false);
+    expect(discountCovers(dir, 'dir-1', 't-mine')).toBe(true);
+    expect(discountCovers(all, 'dir-2', null)).toBe(true);
   });
 });
 

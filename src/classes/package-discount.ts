@@ -4,6 +4,7 @@ import { formatMoney } from '../finance/finance-calc';
 export interface DiscountLike {
   id: string;
   directionId: string | null;
+  tariffId: string | null;
   type: PackageDiscountType;
   value: Prisma.Decimal;
   validFrom: Date;
@@ -16,20 +17,31 @@ export const discountActiveOn = (discount: DiscountLike, date: Date) =>
   discount.validFrom.getTime() <= date.getTime() &&
   (discount.validTo === null || discount.validTo.getTime() >= date.getTime());
 
-export const discountCovers = (discount: DiscountLike, directionId: string) =>
-  discount.directionId === null || discount.directionId === directionId;
+export const discountCovers = (
+  discount: DiscountLike,
+  directionId: string,
+  tariffId: string | null,
+) =>
+  discount.directionId === null ||
+  (discount.directionId === directionId &&
+    (discount.tariffId === null || discount.tariffId === tariffId));
+
+const discountRank = (discount: DiscountLike) =>
+  discount.tariffId !== null ? 2 : discount.directionId !== null ? 1 : 0;
 
 export function pickDiscount<T extends DiscountLike>(
   discounts: T[],
   directionId: string,
+  tariffId: string | null,
   date: Date,
 ): T | null {
   const active = discounts.filter(
-    (d) => discountCovers(d, directionId) && discountActiveOn(d, date),
+    (d) =>
+      discountCovers(d, directionId, tariffId) && discountActiveOn(d, date),
   );
-  const own = active.filter((d) => d.directionId === directionId);
-  const pool = own.length ? own : active;
-  if (!pool.length) return null;
+  if (!active.length) return null;
+  const rank = Math.max(...active.map(discountRank));
+  const pool = active.filter((d) => discountRank(d) === rank);
   return pool.reduce((best, d) =>
     d.validFrom.getTime() > best.validFrom.getTime() ? d : best,
   );
@@ -84,10 +96,11 @@ export async function packagePrice(
   db: Pick<Prisma.TransactionClient, 'packageDiscount'>,
   childId: string,
   directionId: string,
+  tariffId: string | null,
   date: Date,
   base: Prisma.Decimal,
 ) {
   const discounts = await discountsForChildOn(db, [childId], directionId, date);
-  const discount = pickDiscount(discounts, directionId, date);
+  const discount = pickDiscount(discounts, directionId, tariffId, date);
   return { price: discountedPrice(base, discount), discount };
 }

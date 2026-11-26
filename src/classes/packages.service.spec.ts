@@ -183,6 +183,7 @@ describe('PackagesService', () => {
           id: 'disc',
           childId: 'child-1',
           directionId: 'd1',
+          tariffId: null,
           type: PackageDiscountType.discount_amount,
           value: d('400'),
           validFrom: day('2026-09-01'),
@@ -200,6 +201,34 @@ describe('PackagesService', () => {
       expect(charge.data.description).toBe(
         'LEGO пакет 4 (LEGO), 01.10.2026, знижка 400.00 грн',
       );
+    });
+
+    it('ignores a discount for another tariff of the direction', async () => {
+      mockPrisma.tariff.findUnique.mockResolvedValue(
+        tariff({
+          prices: [{ price: d('2100'), effectiveFrom: day('2026-01-01') }],
+        }),
+      );
+      mockPrisma.packageDiscount.findMany.mockResolvedValueOnce([
+        {
+          id: 'disc',
+          childId: 'child-1',
+          directionId: 'd1',
+          tariffId: 'other-tariff',
+          type: PackageDiscountType.discount_amount,
+          value: d('400'),
+          validFrom: day('2026-09-01'),
+          validTo: null,
+          voidedAt: null,
+        },
+      ]);
+
+      await service.purchase('child-1', dto, actor);
+
+      const charge = firstArg<{
+        data: Record<string, unknown> & { amount: Prisma.Decimal };
+      }>(mockPrisma.charge.create);
+      expect(charge.data.amount.toFixed(2)).toBe('2100.00');
     });
 
     it('sells a package without expiry when expiresAt is null', async () => {

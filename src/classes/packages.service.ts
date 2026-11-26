@@ -171,6 +171,7 @@ export class PackagesService {
         tx,
         childId,
         direction.id,
+        tariff.id,
         purchaseDate,
         base,
       );

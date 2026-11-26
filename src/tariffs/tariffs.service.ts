@@ -284,15 +284,17 @@ export class TariffsService {
     const userId = user.id;
     const tariff = await this.get(id, user);
     this.assertWritable(user, tariff.institutionId);
-    const [enrollments, visits, packages, groups] = await Promise.all([
-      this.prisma.enrollment.count({ where: { tariffId: id } }),
-      this.prisma.adaptationVisit.count({ where: { tariffId: id } }),
-      this.prisma.package.count({ where: { tariffId: id } }),
-      this.prisma.classGroup.count({
-        where: { OR: [{ singleTariffId: id }, { packageTariffId: id }] },
-      }),
-    ]);
-    if (enrollments + visits + packages + groups > 0)
+    const [enrollments, visits, packages, groups, discounts] =
+      await Promise.all([
+        this.prisma.enrollment.count({ where: { tariffId: id } }),
+        this.prisma.adaptationVisit.count({ where: { tariffId: id } }),
+        this.prisma.package.count({ where: { tariffId: id } }),
+        this.prisma.classGroup.count({
+          where: { OR: [{ singleTariffId: id }, { packageTariffId: id }] },
+        }),
+        this.prisma.packageDiscount.count({ where: { tariffId: id } }),
+      ]);
+    if (enrollments + visits + packages + groups + discounts > 0)
       throw new BadRequestException('Cannot delete: tariff is in use');
 
     await this.prisma.$transaction(async (tx) => {

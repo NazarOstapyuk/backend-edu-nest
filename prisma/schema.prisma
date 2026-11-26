@@ -412,6 +412,7 @@ model Tariff {
   singleGroups     ClassGroup[]      @relation("GroupSingleTariff")
   packageGroups    ClassGroup[]      @relation("GroupPackageTariff")
   packages         Package[]
+  packageDiscounts PackageDiscount[]
 
   @@unique([institutionId, name])
 }
@@ -636,6 +637,8 @@ model PackageDiscount {
   child       Child               @relation(fields: [childId], references: [id])
   directionId String?
   direction   Direction?          @relation(fields: [directionId], references: [id], onDelete: Cascade)
+  tariffId    String?
+  tariff      Tariff?             @relation(fields: [tariffId], references: [id], onDelete: Restrict)
   type        PackageDiscountType
   value       Decimal             @db.Decimal(10, 2)
   validFrom   DateTime            @db.Date

@@ -132,6 +132,7 @@ export class LessonsService {
       const discount = pickDiscount(
         discounts.filter((d) => d.childId === childId),
         group.directionId,
+        group.packageTariffId,
         date,
       );
       return discount
@@ -422,6 +423,7 @@ export class LessonsService {
       tx,
       childId,
       group.directionId,
+      tariff.id,
       date,
       price,
     );
