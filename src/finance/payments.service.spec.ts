@@ -921,6 +921,79 @@ describe('PaymentsService', () => {
       });
     });
 
+    it('sums several allocations to the same charge into one', async () => {
+      mockPrisma.allocation.findMany.mockResolvedValueOnce([
+        { id: 'a1', chargeId: 'c1', amount: d('300.00') },
+        { id: 'a2', chargeId: 'c1', amount: d('200.00') },
+      ]);
+      mockPrisma.charge.findMany.mockResolvedValue([charge()]);
+
+      await change({ method: PaymentMethod.bank_transfer, reason: 'x' });
+
+      expect(mockPrisma.allocation.create).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.allocation.create).toHaveBeenCalledWith({
+        data: {
+          paymentId: 'p2',
+          chargeId: 'c1',
+          amount: '500.00',
+          createdById: 'u1',
+        },
+      });
+    });
+
+    it('locks the old charges before voiding and the desks in id order', async () => {
+      mockPrisma.payment.findUnique.mockResolvedValue(
+        original({ method: PaymentMethod.cash }),
+      );
+      mockPrisma.allocation.findMany.mockResolvedValueOnce([
+        { id: 'a1', chargeId: 'c1', amount: d('600.00') },
+      ]);
+      mockPrisma.charge.findMany.mockResolvedValue([charge()]);
+      mockPrisma.cashEntry.findUnique.mockResolvedValue(
+        cashEntry({ deskId: 'desk-9' }),
+      );
+      mockPrisma.cashShift.findUnique.mockResolvedValue({
+        id: 's1',
+        deskId: 'desk-9',
+        closedAt: null,
+      });
+      mockShifts.balance.mockResolvedValue(d('5000.00'));
+      mockShifts.lockOpenShift.mockResolvedValue({
+        id: 's3',
+        deskId: 'desk-2',
+      });
+
+      await change({
+        method: PaymentMethod.cash,
+        cashDeskId: 'desk-2',
+        reason: 'x',
+      });
+
+      const calls = mockPrisma.$queryRaw.mock.calls as [
+        string[],
+        ...unknown[],
+      ][];
+      const sqls = calls.map((c) => c[0].join('?'));
+      const chargeLock = sqls.findIndex((s) => s.includes('"Charge"'));
+      expect(sqls[0]).toContain('"Payment"');
+      expect(chargeLock).toBe(1);
+      expect(sqls[2]).toContain('"CashDesk"');
+      expect(calls[2][1]).toBe('desk-2');
+      expect(calls[3][1]).toBe('desk-9');
+      expect(
+        mockPrisma.$queryRaw.mock.invocationCallOrder[chargeLock],
+      ).toBeLessThan(mockPrisma.payment.update.mock.invocationCallOrder[0]);
+    });
+
+    it('refuses an unconfirmed payment', async () => {
+      mockPrisma.payment.findUnique.mockResolvedValue(
+        original({ status: PaymentStatus.pending }),
+      );
+      await expect(
+        change({ method: PaymentMethod.bank_transfer, reason: 'x' }),
+      ).rejects.toThrow('Payment method cannot be changed');
+    });
+
     it('refuses cash without a desk', async () => {
       await expect(
         change({ method: PaymentMethod.cash, reason: 'x' }),

@@ -33,6 +33,7 @@ const mockPrisma = {
   child: { findUnique: jest.fn(), findFirst: jest.fn() },
   direction: { findUnique: jest.fn() },
   tariff: { findUnique: jest.fn() },
+  classGroup: { findFirst: jest.fn() },
   packageDiscount: {
     findMany: jest.fn(),
     findUnique: jest.fn(),
@@ -41,7 +42,7 @@ const mockPrisma = {
   },
   package: { findUnique: jest.fn(), update: jest.fn() },
   charge: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
-  allocation: { create: jest.fn(), updateMany: jest.fn() },
+  allocation: { create: jest.fn(), updateMany: jest.fn(), findMany: jest.fn() },
   $queryRaw: jest.fn(),
   $transaction: jest.fn(),
 };
@@ -93,6 +94,7 @@ const charge = (allocations: ReturnType<typeof allocation>[] = []) => ({
   childId: 'child-1',
   category: FinanceCategory.extra_classes,
   amount: d('2100'),
+  description: 'Пакет 4 (Малювання), 03.11.2026',
   periodStart: day('2026-11-03'),
   periodEnd: day('2026-11-03'),
   voidedAt: null,
@@ -116,6 +118,8 @@ describe('PackageDiscountsService', () => {
     );
     mockPrisma.packageDiscount.updateMany.mockResolvedValue({ count: 1 });
     mockPrisma.package.findUnique.mockResolvedValue(pkg());
+    mockPrisma.classGroup.findFirst.mockResolvedValue({ id: 'g1' });
+    mockPrisma.allocation.findMany.mockResolvedValue([]);
     mockPrisma.charge.findUnique.mockResolvedValue(charge());
     mockPrisma.charge.create.mockResolvedValue({ id: 'c-new' });
     mockPackages.listForChild.mockResolvedValue([]);
@@ -238,6 +242,38 @@ describe('PackageDiscountsService', () => {
       });
     });
 
+    it('refuses a tariff the direction does not offer', async () => {
+      mockPrisma.tariff.findUnique.mockResolvedValue(pkg().tariff);
+      mockPrisma.classGroup.findFirst.mockResolvedValue(null);
+      await expect(
+        service.price(
+          'child-1',
+          { directionId: 'd1', tariffId: 'tp', date: '2026-11-26' },
+          actor,
+        ),
+      ).rejects.toThrow('Tariff is not a package of this direction');
+    });
+
+    it('hides a tariff of an institution outside the scope', async () => {
+      mockPrisma.child.findFirst.mockResolvedValue({ id: 'child-1' });
+      mockPrisma.tariff.findUnique.mockResolvedValue({
+        ...pkg().tariff,
+        institutionId: 'inst-b',
+      });
+      await expect(
+        service.price(
+          'child-1',
+          { directionId: 'd1', tariffId: 'tp', date: '2026-11-26' },
+          {
+            ...actor,
+            accessScope: AccessScope.institutions,
+            institutionIds: ['inst-a'],
+            scopeInstitutionIds: ['inst-a'],
+          },
+        ),
+      ).rejects.toThrow('Tariff not found');
+    });
+
     it('returns the base price without a discount', async () => {
       mockPrisma.tariff.findUnique.mockResolvedValue(pkg().tariff);
       const result = await service.price(
@@ -331,6 +367,39 @@ describe('PackageDiscountsService', () => {
       ).data;
       expect(second.paymentId).toBe('pay-2');
       expect((second.amount as Prisma.Decimal).toFixed(2)).toBe('200.00');
+    });
+
+    it('locks the payments of the charge before the charge', async () => {
+      mockPrisma.allocation.findMany.mockResolvedValue([
+        { paymentId: 'pay-2' },
+        { paymentId: 'pay-1' },
+        { paymentId: 'pay-2' },
+      ]);
+      await run();
+      const sqls = (mockPrisma.$queryRaw.mock.calls as [string[]][]).map((c) =>
+        c[0].join('?'),
+      );
+      const paymentLock = sqls.findIndex((s) => s.includes('"Payment"'));
+      const chargeLock = sqls.findIndex((s) => s.includes('"Charge"'));
+      expect(sqls[0]).toContain('"Package"');
+      expect(paymentLock).toBeGreaterThan(0);
+      expect(paymentLock).toBeLessThan(chargeLock);
+      expect(sqls[paymentLock]).toContain('ORDER BY id FOR UPDATE');
+    });
+
+    it('records the previous discount in the audit', async () => {
+      mockPrisma.charge.findUnique.mockResolvedValue({
+        ...charge(),
+        description: 'Пакет 4 (Малювання), 03.11.2026, знижка 10%',
+      });
+      await run();
+      expect(mockAudit.recordChange).toHaveBeenCalledWith(
+        mockPrisma,
+        expect.objectContaining({
+          before: { price: '2100.00', discount: 'знижка 10%' },
+          after: { price: '1700.00', discount: 'знижка 400.00 грн' },
+        }),
+      );
     });
 
     it('keeps the auto-renewal mark in the description', async () => {

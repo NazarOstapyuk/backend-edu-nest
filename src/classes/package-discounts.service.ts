@@ -216,6 +216,21 @@ export class PackageDiscountsService {
       include: { prices: true },
     });
     if (!tariff) throw new NotFoundException('Tariff not found');
+    const ids = scopeIds(user);
+    if (tariff.institutionId && ids && !ids.includes(tariff.institutionId))
+      throw new NotFoundException('Tariff not found');
+    const offered = await this.prisma.classGroup.findFirst({
+      where: {
+        directionId: query.directionId,
+        packageTariffId: tariff.id,
+        isActive: true,
+      },
+      select: { id: true },
+    });
+    if (!offered)
+      throw new BadRequestException(
+        'Tariff is not a package of this direction',
+      );
     const date = toDay(query.date);
     const base = priceOn(tariff.prices, date);
     if (!base) return { basePrice: null, price: null, discount: null };
@@ -320,8 +335,16 @@ export class PackageDiscountsService {
         where: { id: dto.packageId },
         select: { chargeId: true },
       });
-      if (pkgRow?.chargeId)
+      if (pkgRow?.chargeId) {
+        const paid = await tx.allocation.findMany({
+          where: { chargeId: pkgRow.chargeId, voidedAt: null },
+          select: { paymentId: true },
+        });
+        const paymentIds = [...new Set(paid.map((a) => a.paymentId))];
+        if (paymentIds.length)
+          await tx.$queryRaw`SELECT id FROM "Payment" WHERE id IN (${Prisma.join(paymentIds)}) ORDER BY id FOR UPDATE`;
         await tx.$queryRaw`SELECT id FROM "Charge" WHERE id = ${pkgRow.chargeId} FOR UPDATE`;
+      }
       const { discount, pkg, tariff, charge, amount } = await this.plan(
         tx,
         id,
@@ -336,12 +359,16 @@ export class PackageDiscountsService {
         user.id,
       );
       const renewal = pkg.renewedByAttendanceId ? ': автопродовження' : '';
+      const prefix = `${tariff.name} (${pkg.direction.name}), ${uaDay(pkg.purchaseDate)}${renewal}`;
+      const previousNote = charge.description.startsWith(`${prefix}, `)
+        ? charge.description.slice(prefix.length + 2)
+        : null;
       const created = await tx.charge.create({
         data: {
           childId: charge.childId,
           category: charge.category,
           amount,
-          description: `${tariff.name} (${pkg.direction.name}), ${uaDay(pkg.purchaseDate)}${renewal}, ${discountNote(discount)}`,
+          description: `${prefix}, ${discountNote(discount)}`,
           periodStart: charge.periodStart,
           periodEnd: charge.periodEnd,
           sourceType: ChargeSource.extra_package,
@@ -372,7 +399,7 @@ export class PackageDiscountsService {
         entityType: 'packages',
         entityId: pkg.id,
         action: AuditAction.update,
-        before: { price: formatMoney(charge.amount), discount: null },
+        before: { price: formatMoney(charge.amount), discount: previousNote },
         after: { price: formatMoney(amount), discount: discountNote(discount) },
         fields: ['price', 'discount'],
       });

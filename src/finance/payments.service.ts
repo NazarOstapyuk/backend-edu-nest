@@ -154,14 +154,16 @@ export class PaymentsService {
     }
     return this.prisma.$transaction(async (tx) => {
       const payment = await this.lockPayment(tx, id);
-      if (
-        payment.method === PaymentMethod.online ||
-        payment.externalId !== null ||
-        payment.status !== PaymentStatus.confirmed
-      ) {
+      if (payment.method === PaymentMethod.online) {
         throw new BadRequestException(
           'Online payment method cannot be changed',
         );
+      }
+      if (
+        payment.externalId !== null ||
+        payment.status !== PaymentStatus.confirmed
+      ) {
+        throw new BadRequestException('Payment method cannot be changed');
       }
       const entry = await tx.cashEntry.findUnique({
         where: { paymentId: payment.id },
@@ -177,6 +179,17 @@ export class PaymentsService {
         where: { paymentId: id, voidedAt: null },
         orderBy: { createdAt: 'asc' },
       });
+      const chargeIds = [...new Set(allocations.map((a) => a.chargeId))];
+      if (chargeIds.length)
+        await tx.$queryRaw`SELECT id FROM "Charge" WHERE id IN (${Prisma.join(chargeIds)}) ORDER BY id FOR UPDATE`;
+      const deskIds = [
+        ...new Set(
+          [currentDeskId, isCash ? dto.cashDeskId : null].filter(
+            (deskId): deskId is string => !!deskId,
+          ),
+        ),
+      ].sort();
+      for (const deskId of deskIds) await lockDesk(tx, deskId);
 
       await this.voidInTx(
         tx,
@@ -225,12 +238,18 @@ export class PaymentsService {
         });
       }
       if (allocations.length) {
+        const sums = new Map<string, Prisma.Decimal>();
+        for (const a of allocations)
+          sums.set(
+            a.chargeId,
+            (sums.get(a.chargeId) ?? new Prisma.Decimal(0)).plus(a.amount),
+          );
         await applyAllocations(
           tx,
           created.id,
-          allocations.map((a) => ({
-            chargeId: a.chargeId,
-            amount: a.amount.toFixed(2),
+          [...sums].map(([chargeId, amount]) => ({
+            chargeId,
+            amount: amount.toFixed(2),
           })),
           userId,
         );
