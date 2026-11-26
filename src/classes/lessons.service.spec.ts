@@ -74,6 +74,7 @@ const group = (over: Record<string, unknown> = {}) => ({
     id: 'd1',
     name: 'LEGO',
     missedRule: MissedLessonRule.unexcused_only,
+    groups: [],
   },
   teachers: [{ id: 't1' }],
   singleTariff: {
@@ -439,6 +440,123 @@ describe('LessonsService.mark', () => {
     });
   });
 
+  describe('packages of other tariffs in the same direction', () => {
+    const pianoTariff = {
+      id: 'tp',
+      name: 'Фортепіано пакет',
+      category: FinanceCategory.extra_classes,
+      unit: 'package',
+      isActive: true,
+      packageSize: 4,
+      validityDays: null,
+      prices: [{ price: d('1000'), effectiveFrom: day('2026-01-01') }],
+    };
+    const piano = () =>
+      group({
+        name: 'Фортепіано',
+        packageTariffId: 'tp',
+        packageTariff: pianoTariff,
+        direction: {
+          id: 'd1',
+          name: 'Додаткові заняття',
+          missedRule: MissedLessonRule.unexcused_only,
+          groups: [
+            { id: 'g1', packageTariffId: 'tp' },
+            { id: 'g2', packageTariffId: 'tm' },
+          ],
+        },
+      });
+    const minecraft = (over: Record<string, unknown> = {}) =>
+      packageRow({
+        id: 'pm',
+        tariffId: 'tm',
+        expiresAt: day('2026-10-20'),
+        ...over,
+      });
+    const markPresent = () =>
+      service.mark(
+        'g1',
+        '2026-10-11',
+        mark(AttendanceStatus.present),
+        admin,
+        TODAY,
+      );
+
+    beforeEach(() => {
+      mockPrisma.classGroup.findUnique.mockResolvedValue(piano());
+      mockPrisma.classGroupMember.findFirst.mockResolvedValue({ id: 'm1' });
+    });
+
+    it('never writes a piano lesson off the Minecraft package', async () => {
+      mockPrisma.package.findMany.mockResolvedValue([
+        minecraft(),
+        packageRow({ id: 'pp', tariffId: 'tp' }),
+      ]);
+
+      await markPresent();
+
+      expect(mockPrisma.sessionUsage.create).toHaveBeenCalledWith({
+        data: { attendanceId: 'a-new', packageId: 'pp' },
+      });
+    });
+
+    it('charges a single lesson when only another tariff package is left', async () => {
+      mockPrisma.package.findMany.mockResolvedValue([minecraft()]);
+
+      await markPresent();
+
+      expect(mockPrisma.sessionUsage.create).toHaveBeenCalledWith({
+        data: { attendanceId: 'a-new', chargeId: 'ch-new' },
+      });
+    });
+
+    it('still uses a legacy package without a tariff', async () => {
+      mockPrisma.package.findMany.mockResolvedValue([
+        minecraft(),
+        packageRow({ id: 'legacy', tariffId: null }),
+      ]);
+
+      await markPresent();
+
+      expect(mockPrisma.sessionUsage.create).toHaveBeenCalledWith({
+        data: { attendanceId: 'a-new', packageId: 'legacy' },
+      });
+    });
+
+    it('renews even when a package of another tariff is still usable', async () => {
+      mockPrisma.package.findMany.mockResolvedValue([
+        packageRow({ id: 'pp', tariffId: 'tp', usedBefore: 3 }),
+        minecraft(),
+      ]);
+      mockPrisma.charge.create.mockResolvedValue({ id: 'ch-renew' });
+
+      await markPresent();
+
+      expect(mockPrisma.sessionUsage.create).toHaveBeenCalledWith({
+        data: { attendanceId: 'a-new', packageId: 'pp' },
+      });
+      expect(
+        firstArg<{ data: Record<string, unknown> }>(mockPrisma.package.create)
+          .data,
+      ).toMatchObject({ tariffId: 'tp', renewedByAttendanceId: 'a-new' });
+    });
+
+    it('does not renew while a legacy package is still usable', async () => {
+      mockPrisma.package.findMany.mockResolvedValue([
+        packageRow({ id: 'pp', tariffId: 'tp', usedBefore: 3 }),
+        packageRow({
+          id: 'legacy',
+          tariffId: null,
+          createdAt: new Date('2026-10-05T10:00:00Z'),
+        }),
+      ]);
+
+      await markPresent();
+
+      expect(mockPrisma.package.create).not.toHaveBeenCalled();
+    });
+  });
+
   describe('package renewal', () => {
     const packageTariff = {
       id: 'tp',
@@ -707,6 +825,7 @@ describe('LessonsService.getRoster', () => {
         id: 'd1',
         name: 'LEGO',
         missedRule: MissedLessonRule.no_charge,
+        groups: [],
       },
       teachers: [{ id: 't1' }],
     };
@@ -742,6 +861,7 @@ describe('LessonsService.getRoster', () => {
         id: 'd1',
         name: 'LEGO',
         missedRule: MissedLessonRule.no_charge,
+        groups: [],
       },
       teachers: [{ id: 't1' }],
     });
@@ -842,5 +962,38 @@ describe('LessonsService.getRoster', () => {
         price: '1700.00',
       },
     ]);
+  });
+
+  it('ignores packages of another group tariff in the roster', async () => {
+    mockPrisma.classGroup.findUnique.mockResolvedValue({
+      ...group({
+        packageTariffId: 'tp',
+        direction: {
+          id: 'd1',
+          name: 'Додаткові заняття',
+          missedRule: MissedLessonRule.no_charge,
+          groups: [
+            { id: 'g1', packageTariffId: 'tp' },
+            { id: 'g2', packageTariffId: 'tm' },
+          ],
+        },
+      }),
+    });
+    mockPrisma.lesson.findUnique.mockResolvedValue(null);
+    mockPrisma.classGroupMember.findMany.mockResolvedValue([
+      { childId: 'c1', child: { id: 'c1', firstName: 'Ann', lastName: 'Ant' } },
+    ]);
+    mockPrisma.package.findMany.mockResolvedValue([
+      { ...packageRow({ id: 'pm', tariffId: 'tm' }), childId: 'c1' },
+    ]);
+
+    const roster = await service.getRoster('g1', '2026-10-11', admin);
+
+    expect(roster.rows[0].packageInfo).toBeNull();
+    expect(roster.rows[0].packageBlock).toEqual({
+      reason: 'none',
+      date: null,
+      packageId: null,
+    });
   });
 });

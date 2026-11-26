@@ -79,6 +79,40 @@ export function pickPackage<T extends PackageLike>(
   return usable[0] ?? null;
 }
 
+export interface GroupPackageScope {
+  packageTariffId: string | null;
+  otherTariffIds: string[];
+}
+
+export function groupPackageScope(group: {
+  id: string;
+  packageTariffId: string | null;
+  direction: { groups: { id: string; packageTariffId: string | null }[] };
+}): GroupPackageScope {
+  const own = group.packageTariffId ?? null;
+  const others = new Set<string>();
+  for (const g of group.direction.groups)
+    if (g.id !== group.id && g.packageTariffId && g.packageTariffId !== own)
+      others.add(g.packageTariffId);
+  return { packageTariffId: own, otherTariffIds: [...others] };
+}
+
+export function packageFitsGroup(
+  tariffId: string | null | undefined,
+  scope: GroupPackageScope,
+): boolean {
+  if (!scope.packageTariffId || !tariffId) return true;
+  return (
+    tariffId === scope.packageTariffId ||
+    !scope.otherTariffIds.includes(tariffId)
+  );
+}
+
+export const packagesForGroup = <T extends { tariffId?: string | null }>(
+  packages: T[],
+  scope: GroupPackageScope,
+): T[] => packages.filter((p) => packageFitsGroup(p.tariffId, scope));
+
 export type PackageBlockReason =
   | 'none'
   | 'expired'

@@ -23,7 +23,9 @@ import { personSelect } from './class-views';
 import {
   effectiveExpiry,
   expiresAtFor,
+  groupPackageScope,
   packageRemaining,
+  packagesForGroup,
   pickPackage,
   packageBlock,
   shouldConsume,
@@ -43,7 +45,9 @@ const packageConsumeInclude = {
 } satisfies Prisma.PackageInclude;
 
 const markGroupInclude = {
-  direction: true,
+  direction: {
+    include: { groups: { select: { id: true, packageTariffId: true } } },
+  },
   teachers: { select: { id: true } },
   singleTariff: { include: { prices: true } },
   packageTariff: { include: { prices: true } },
@@ -105,6 +109,7 @@ export class LessonsService {
       },
       include: packageConsumeInclude,
     });
+    const scope = groupPackageScope(group);
     const packageTariffActive =
       group.packageTariff &&
       group.packageTariff.isActive &&
@@ -149,7 +154,10 @@ export class LessonsService {
       .map((child) => {
         const attendance =
           lesson?.attendances.find((a) => a.childId === child.id) ?? null;
-        const own = packages.filter((p) => p.childId === child.id);
+        const own = packagesForGroup(
+          packages.filter((p) => p.childId === child.id),
+          scope,
+        );
         const pkg = pickPackage(own, date);
         return {
           child,
@@ -347,10 +355,13 @@ export class LessonsService {
     userId: string,
   ) {
     await tx.$queryRaw`SELECT id FROM "Package" WHERE "childId" = ${childId} AND "directionId" = ${group.directionId} ORDER BY id FOR UPDATE`;
-    const packages = await tx.package.findMany({
-      where: { childId, directionId: group.directionId },
-      include: packageConsumeInclude,
-    });
+    const packages = packagesForGroup(
+      await tx.package.findMany({
+        where: { childId, directionId: group.directionId },
+        include: packageConsumeInclude,
+      }),
+      groupPackageScope(group),
+    );
     const pkg = pickPackage(packages, date);
     if (pkg) {
       await tx.sessionUsage.create({

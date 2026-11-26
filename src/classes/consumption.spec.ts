@@ -7,6 +7,9 @@ import {
   packageRemaining,
   packageBlock,
   packageState,
+  packageFitsGroup,
+  packagesForGroup,
+  groupPackageScope,
   pickPackage,
   shouldConsume,
 } from './consumption';
@@ -213,5 +216,60 @@ describe('open-ended extension', () => {
     });
     expect(effectiveExpiry(p)).toBeNull();
     expect(isValidOn(p, day('2027-03-01'))).toBe(true);
+  });
+});
+
+describe('package scope of a group', () => {
+  const direction = {
+    groups: [
+      { id: 'piano', packageTariffId: 't-piano' },
+      { id: 'mine', packageTariffId: 't-mine' },
+      { id: 'free', packageTariffId: null },
+    ],
+  };
+  const scopeOf = (id: string, packageTariffId: string | null) =>
+    groupPackageScope({ id, packageTariffId, direction });
+
+  it('lists the package tariffs of the other groups', () => {
+    expect(scopeOf('piano', 't-piano')).toEqual({
+      packageTariffId: 't-piano',
+      otherTariffIds: ['t-mine'],
+    });
+  });
+
+  it('never lets a piano lesson use the Minecraft package', () => {
+    const scope = scopeOf('piano', 't-piano');
+    expect(packageFitsGroup('t-mine', scope)).toBe(false);
+    expect(packageFitsGroup('t-piano', scope)).toBe(true);
+  });
+
+  it('keeps legacy packages without a tariff usable everywhere', () => {
+    expect(packageFitsGroup(null, scopeOf('piano', 't-piano'))).toBe(true);
+    expect(packageFitsGroup(null, scopeOf('free', null))).toBe(true);
+  });
+
+  it('keeps a tariff no other group offers usable', () => {
+    expect(packageFitsGroup('t-old', scopeOf('piano', 't-piano'))).toBe(true);
+  });
+
+  it('keeps the whole direction for a group without a package tariff', () => {
+    expect(packageFitsGroup('t-mine', scopeOf('free', null))).toBe(true);
+  });
+
+  it('picks only packages that fit the group', () => {
+    const mine = {
+      ...pkg({ id: 'mine', expiresAt: day('2026-10-05') }),
+      tariffId: 't-mine',
+    };
+    const piano = { ...pkg({ id: 'piano' }), tariffId: 't-piano' };
+    const own = packagesForGroup([mine, piano], scopeOf('piano', 't-piano'));
+    expect(own.map((p) => p.id)).toEqual(['piano']);
+    expect(pickPackage(own, day('2026-10-03'))?.id).toBe('piano');
+    expect(
+      packageBlock(
+        packagesForGroup([mine], scopeOf('piano', 't-piano')),
+        day('2026-10-03'),
+      ),
+    ).toEqual({ reason: 'none', date: null, packageId: null });
   });
 });
