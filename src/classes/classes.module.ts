@@ -5,6 +5,8 @@ import { DirectionsController } from './directions.controller';
 import { DirectionsService } from './directions.service';
 import { LegacyService } from './legacy.service';
 import { LessonsService } from './lessons.service';
+import { PackageDiscountsController } from './package-discounts.controller';
+import { PackageDiscountsService } from './package-discounts.service';
 import { PackagesController } from './packages.controller';
 import { PackagesService } from './packages.service';
 
@@ -13,6 +15,7 @@ import { PackagesService } from './packages.service';
     DirectionsController,
     ClassGroupsController,
     PackagesController,
+    PackageDiscountsController,
   ],
   providers: [
     DirectionsService,
@@ -20,6 +23,7 @@ import { PackagesService } from './packages.service';
     LessonsService,
     PackagesService,
     LegacyService,
+    PackageDiscountsService,
   ],
 })
 export class ClassesModule {}

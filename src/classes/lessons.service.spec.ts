@@ -5,6 +5,7 @@ import {
   ChargeSource,
   FinanceCategory,
   MissedLessonRule,
+  PackageDiscountType,
   PermissionLevel,
   Prisma,
   Role,
@@ -54,6 +55,7 @@ const mockPrisma = {
     create: jest.fn(),
     update: jest.fn(),
   },
+  packageDiscount: { findMany: jest.fn().mockResolvedValue([]) },
   sessionUsage: { create: jest.fn(), update: jest.fn() },
   charge: { create: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
   allocation: { updateMany: jest.fn() },
@@ -508,6 +510,39 @@ describe('LessonsService.mark', () => {
       });
     });
 
+    it('renews at the discounted price', async () => {
+      mockPrisma.packageDiscount.findMany.mockResolvedValueOnce([
+        {
+          id: 'disc',
+          childId: 'c1',
+          directionId: null,
+          type: PackageDiscountType.discount_percent,
+          value: d('20'),
+          validFrom: day('2026-10-01'),
+          validTo: day('2026-10-31'),
+          voidedAt: null,
+        },
+      ]);
+
+      await markPresent();
+
+      expect(mockPrisma.packageDiscount.findMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({
+          childId: { in: ['c1'] },
+          voidedAt: null,
+          validFrom: { lte: day('2026-10-11') },
+        }) as unknown,
+      });
+      const charge = firstArg<{ data: Record<string, unknown> }>(
+        mockPrisma.charge.create,
+      ).data;
+      expect(charge).toMatchObject({
+        amount: d('800'),
+        description:
+          'LEGO пакет (LEGO), 11.10.2026: автопродовження, знижка 20%',
+      });
+    });
+
     it('does not renew while sessions are left', async () => {
       mockPrisma.package.findMany.mockResolvedValue([
         packageRow({ usedBefore: 2 }),
@@ -746,6 +781,7 @@ describe('LessonsService.getRoster', () => {
           expiresAt: null,
         },
         packageBlock: null,
+        packageDiscount: null,
       },
       {
         child: { id: 'c2', firstName: 'Bob', lastName: 'Bee' },
@@ -757,6 +793,53 @@ describe('LessonsService.getRoster', () => {
         },
         packageInfo: null,
         packageBlock: { reason: 'none', date: null, packageId: null },
+        packageDiscount: null,
+      },
+    ]);
+  });
+
+  it('shows the discounted package price per child', async () => {
+    mockPrisma.classGroup.findUnique.mockResolvedValue({
+      ...group(),
+      teachers: [{ id: 't1' }],
+      packageTariff: {
+        id: 'tp',
+        name: 'LEGO пакет',
+        isActive: true,
+        packageSize: 4,
+        validityDays: null,
+        prices: [{ effectiveFrom: day('2026-01-01'), price: d('2100') }],
+      },
+    });
+    mockPrisma.lesson.findUnique.mockResolvedValue(null);
+    mockPrisma.classGroupMember.findMany.mockResolvedValue([
+      { childId: 'c1', child: { id: 'c1', firstName: 'Ann', lastName: 'Ant' } },
+      { childId: 'c2', child: { id: 'c2', firstName: 'Bob', lastName: 'Bee' } },
+    ]);
+    mockPrisma.package.findMany.mockResolvedValue([]);
+    mockPrisma.packageDiscount.findMany.mockResolvedValueOnce([
+      {
+        id: 'disc',
+        childId: 'c2',
+        directionId: 'd1',
+        type: PackageDiscountType.discount_amount,
+        value: d('400'),
+        validFrom: day('2026-10-01'),
+        validTo: null,
+        voidedAt: null,
+      },
+    ]);
+
+    const roster = await service.getRoster('g1', '2026-10-11', admin);
+
+    expect(roster.packageTariff?.price).toBe('2100.00');
+    expect(roster.rows.map((r) => r.packageDiscount)).toEqual([
+      null,
+      {
+        id: 'disc',
+        type: 'discount_amount',
+        value: '400.00',
+        price: '1700.00',
       },
     ]);
   });

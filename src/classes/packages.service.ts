@@ -27,6 +27,7 @@ import {
 import { ExtendPackageDto } from './dto/extend-package.dto';
 import { PurchasePackageDto } from './dto/purchase-package.dto';
 import { ReconcilePackageDto } from './dto/reconcile-package.dto';
+import { discountNote, packagePrice } from './package-discount';
 
 export const packageInclude = {
   direction: { select: { id: true, name: true } },
@@ -161,17 +162,24 @@ export class PackagesService {
       throw new BadRequestException(
         'Expiry must not be before the purchase date',
       );
-    const price = priceOn(tariff.prices, purchaseDate);
-    if (!price) throw new BadRequestException('No price for this date');
+    const base = priceOn(tariff.prices, purchaseDate);
+    if (!base) throw new BadRequestException('No price for this date');
 
     const packageId = randomUUID();
     await this.prisma.$transaction(async (tx) => {
+      const { price, discount } = await packagePrice(
+        tx,
+        childId,
+        direction.id,
+        purchaseDate,
+        base,
+      );
       const charge = await tx.charge.create({
         data: {
           childId,
           category: tariff.category,
           amount: price,
-          description: `${tariff.name} (${direction.name}), ${uaDay(purchaseDate)}`,
+          description: `${tariff.name} (${direction.name}), ${uaDay(purchaseDate)}${discount ? `, ${discountNote(discount)}` : ''}`,
           periodStart: purchaseDate,
           periodEnd: purchaseDate,
           sourceType: ChargeSource.extra_package,

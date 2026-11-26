@@ -84,6 +84,8 @@ model User {
   packagesCreated          Package[]              @relation("PackageCreatedBy")
   packagesVoided           Package[]              @relation("PackageVoidedBy")
   packagesReconciled       Package[]              @relation("PackageReconciledBy")
+  packageDiscountsCreated  PackageDiscount[]      @relation("PackageDiscountCreatedBy")
+  packageDiscountsVoided   PackageDiscount[]      @relation("PackageDiscountVoidedBy")
   extensionsCreated        PackageExtension[]     @relation("ExtensionCreatedBy")
   lessonsConducted         Lesson[]               @relation("LessonConductedBy")
   attendancesMarked        LessonAttendance[]     @relation("AttendanceMarkedBy")
@@ -194,6 +196,7 @@ model Child {
   classMemberships    ClassGroupMember[]
   lessonAttendances   LessonAttendance[]
   packages            Package[]
+  packageDiscounts    PackageDiscount[]
   dailyAttendances    DailyAttendance[]
   absenceNotices      AbsenceNotice[]
   subgroupMemberships SubgroupMember[]
@@ -540,8 +543,9 @@ model Direction {
   createdAt  DateTime         @default(now())
   updatedAt  DateTime         @updatedAt
 
-  groups   ClassGroup[]
-  packages Package[]
+  groups           ClassGroup[]
+  packages         Package[]
+  packageDiscounts PackageDiscount[]
 }
 
 model ClassGroup {
@@ -618,6 +622,35 @@ model Package {
   usages     SessionUsage[]
 
   @@index([childId, directionId])
+}
+
+enum PackageDiscountType {
+  custom_price
+  discount_percent
+  discount_amount
+}
+
+model PackageDiscount {
+  id          String              @id @default(uuid())
+  childId     String
+  child       Child               @relation(fields: [childId], references: [id])
+  directionId String?
+  direction   Direction?          @relation(fields: [directionId], references: [id], onDelete: Cascade)
+  type        PackageDiscountType
+  value       Decimal             @db.Decimal(10, 2)
+  validFrom   DateTime            @db.Date
+  validTo     DateTime?           @db.Date
+  reason      String
+  createdById String
+  createdBy   User                @relation("PackageDiscountCreatedBy", fields: [createdById], references: [id])
+  createdAt   DateTime            @default(now())
+
+  voidedAt   DateTime?
+  voidedById String?
+  voidedBy   User?     @relation("PackageDiscountVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+  voidReason String?
+
+  @@index([childId])
 }
 
 model PackageExtension {

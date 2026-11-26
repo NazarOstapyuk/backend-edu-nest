@@ -404,6 +404,9 @@ export class UsersService {
         },
       }),
       this.prisma.packageExtension.count({ where: { createdById: id } }),
+      this.prisma.packageDiscount.count({
+        where: { OR: [{ createdById: id }, { voidedById: id }] },
+      }),
       this.prisma.lesson.count({ where: { conductedById: id } }),
       this.prisma.lessonAttendance.count({
         where: { OR: [{ markedById: id }, { voidedById: id }] },

@@ -34,6 +34,7 @@ const mockPrisma = {
   classGroupMember: { count: jest.fn() },
   lessonAttendance: { count: jest.fn() },
   package: { count: jest.fn() },
+  packageDiscount: { count: jest.fn().mockResolvedValue(0) },
   dailyAttendance: { count: jest.fn() },
   absenceNotice: { count: jest.fn() },
   subgroupMember: { count: jest.fn() },

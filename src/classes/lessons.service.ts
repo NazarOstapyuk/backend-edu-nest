@@ -15,6 +15,7 @@ import { hasPermission } from '../access/access-calc';
 import { PrismaService } from '../prisma/prisma.service';
 import type { AuthenticatedUser } from '../common/types/authenticated-user.type';
 import { voidChargeInTx } from '../finance/void-charge';
+import { formatMoney } from '../finance/finance-calc';
 import { priceOn } from '../tariffs/billing-engine';
 import { kyivToday, uaDay } from '../tariffs/dates';
 import { assertGroupAccess, parseDay } from './access';
@@ -28,6 +29,13 @@ import {
   shouldConsume,
 } from './consumption';
 import { MarkLessonDto } from './dto/mark-lesson.dto';
+import {
+  discountNote,
+  discountedPrice,
+  discountsForChildOn,
+  packagePrice,
+  pickDiscount,
+} from './package-discount';
 
 const packageConsumeInclude = {
   extensions: { select: { newExpiresAt: true, createdAt: true } },
@@ -97,6 +105,39 @@ export class LessonsService {
       },
       include: packageConsumeInclude,
     });
+    const packageTariffActive =
+      group.packageTariff &&
+      group.packageTariff.isActive &&
+      group.packageTariff.packageSize
+        ? group.packageTariff
+        : null;
+    const packageBase = packageTariffActive
+      ? priceOn(packageTariffActive.prices, date)
+      : null;
+    const discounts = packageBase
+      ? await discountsForChildOn(
+          this.prisma,
+          [...children.keys()],
+          group.directionId,
+          date,
+        )
+      : [];
+    const discountFor = (childId: string) => {
+      if (!packageBase) return null;
+      const discount = pickDiscount(
+        discounts.filter((d) => d.childId === childId),
+        group.directionId,
+        date,
+      );
+      return discount
+        ? {
+            id: discount.id,
+            type: discount.type,
+            value: formatMoney(discount.value),
+            price: formatMoney(discountedPrice(packageBase, discount)),
+          }
+        : null;
+    };
 
     const rows = [...children.values()]
       .sort((a, b) =>
@@ -129,6 +170,7 @@ export class LessonsService {
               }
             : null,
           packageBlock: pkg ? null : packageBlock(own, date),
+          packageDiscount: discountFor(child.id),
         };
       });
 
@@ -365,13 +407,20 @@ export class LessonsService {
     });
     if (!member) return;
 
+    const { price: amount, discount } = await packagePrice(
+      tx,
+      childId,
+      group.directionId,
+      date,
+      price,
+    );
     const packageId = randomUUID();
     const charge = await tx.charge.create({
       data: {
         childId,
         category: tariff.category,
-        amount: price,
-        description: `${tariff.name} (${group.direction.name}), ${uaDay(date)}: автопродовження`,
+        amount,
+        description: `${tariff.name} (${group.direction.name}), ${uaDay(date)}: автопродовження${discount ? `, ${discountNote(discount)}` : ''}`,
         periodStart: date,
         periodEnd: date,
         sourceType: ChargeSource.extra_package,

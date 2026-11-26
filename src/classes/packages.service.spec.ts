@@ -3,6 +3,7 @@ import {
   AccessScope,
   ChargeSource,
   FinanceCategory,
+  PackageDiscountType,
   Prisma,
   Role,
   TariffUnit,
@@ -71,6 +72,7 @@ const mockPrisma = {
     updateMany: jest.fn(),
   },
   packageExtension: { create: jest.fn() },
+  packageDiscount: { findMany: jest.fn().mockResolvedValue([]) },
   charge: { create: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
   allocation: { updateMany: jest.fn() },
   $queryRaw: jest.fn(),
@@ -168,6 +170,36 @@ describe('PackagesService', () => {
         createdById: 'u1',
         id: charge.data.sourceId,
       });
+    });
+
+    it('applies the child discount for the direction', async () => {
+      mockPrisma.tariff.findUnique.mockResolvedValue(
+        tariff({
+          prices: [{ price: d('2100'), effectiveFrom: day('2026-01-01') }],
+        }),
+      );
+      mockPrisma.packageDiscount.findMany.mockResolvedValueOnce([
+        {
+          id: 'disc',
+          childId: 'child-1',
+          directionId: 'd1',
+          type: PackageDiscountType.discount_amount,
+          value: d('400'),
+          validFrom: day('2026-09-01'),
+          validTo: null,
+          voidedAt: null,
+        },
+      ]);
+
+      await service.purchase('child-1', dto, actor);
+
+      const charge = firstArg<{
+        data: Record<string, unknown> & { amount: Prisma.Decimal };
+      }>(mockPrisma.charge.create);
+      expect(charge.data.amount.toFixed(2)).toBe('1700.00');
+      expect(charge.data.description).toBe(
+        'LEGO пакет 4 (LEGO), 01.10.2026, знижка 400.00 грн',
+      );
     });
 
     it('sells a package without expiry when expiresAt is null', async () => {

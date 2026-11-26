@@ -241,6 +241,7 @@ export class ChildrenService {
       this.prisma.classGroupMember.count({ where: { childId: id } }),
       this.prisma.lessonAttendance.count({ where: { childId: id } }),
       this.prisma.package.count({ where: { childId: id } }),
+      this.prisma.packageDiscount.count({ where: { childId: id } }),
       this.prisma.dailyAttendance.count({ where: { childId: id } }),
       this.prisma.absenceNotice.count({ where: { childId: id } }),
       this.prisma.subgroupMember.count({ where: { childId: id } }),
