@@ -16,6 +16,7 @@ import type { AuthenticatedUser } from '../common/types/authenticated-user.type'
 import { ChargesService } from './charges.service';
 import { AllocateDto } from './dto/allocate.dto';
 import { BalancesQueryDto } from './dto/balances-query.dto';
+import { ChangePaymentMethodDto } from './dto/change-payment-method.dto';
 import { VoidDto } from './dto/void.dto';
 import { FinanceService } from './finance.service';
 import { PaymentsService } from './payments.service';
@@ -73,6 +74,17 @@ export class FinanceController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     const payment = await this.payments.void(id, dto.reason, user.id, user);
+    return this.finance.getChildFinance(payment.childId, user);
+  }
+
+  @Permission(PermissionArea.finance, PermissionLevel.edit)
+  @Post('payments/:id/change-method')
+  async changePaymentMethod(
+    @Param('id') id: string,
+    @Body() dto: ChangePaymentMethodDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const payment = await this.payments.changeMethod(id, dto, user.id, user);
     return this.finance.getChildFinance(payment.childId, user);
   }
 

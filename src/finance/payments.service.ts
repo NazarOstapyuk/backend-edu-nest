@@ -12,6 +12,7 @@ import { CashAlertsService } from '../cash/cash-alerts.service';
 import { CashShiftsService, lockDesk } from '../cash/cash-shifts.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AllocationItem, applyAllocations } from './allocations';
+import { ChangePaymentMethodDto } from './dto/change-payment-method.dto';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { addDays, kyivToday } from '../tariffs/dates';
 import { money } from './finance-calc';
@@ -135,35 +136,149 @@ export class PaymentsService {
   ) {
     await this.assertPaymentInScope(id, user);
     return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${id} FOR UPDATE`;
-      const payment = await tx.payment.findUnique({ where: { id } });
-      if (!payment) throw new NotFoundException('Payment not found');
-      if (payment.voidedAt) throw new BadRequestException('Payment is voided');
+      const payment = await this.lockPayment(tx, id);
+      return this.voidInTx(tx, payment, reason, userId);
+    });
+  }
 
-      const cash = await this.voidCashEntry(tx, payment, reason, userId);
-
-      const data = {
-        voidedAt: new Date(),
-        voidedById: userId,
-        voidReason: reason,
-      };
-      await tx.allocation.updateMany({
-        where: { paymentId: id, voidedAt: null },
-        data,
+  async changeMethod(
+    id: string,
+    dto: ChangePaymentMethodDto,
+    userId: string,
+    user: AuthenticatedUser,
+  ) {
+    await this.assertPaymentInScope(id, user);
+    const isCash = dto.method === PaymentMethod.cash;
+    if (isCash && !dto.cashDeskId) {
+      throw new BadRequestException('Cash desk is required');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const payment = await this.lockPayment(tx, id);
+      if (
+        payment.method === PaymentMethod.online ||
+        payment.externalId !== null ||
+        payment.status !== PaymentStatus.confirmed
+      ) {
+        throw new BadRequestException(
+          'Online payment method cannot be changed',
+        );
+      }
+      const entry = await tx.cashEntry.findUnique({
+        where: { paymentId: payment.id },
       });
-      const updated = await tx.payment.update({ where: { id }, data });
-      if (cash) {
-        await this.alerts.create(tx, {
-          deskId: cash.deskId,
-          shiftId: cash.shiftId,
-          entryId: cash.entryId,
-          type: 'payment_void',
+      const currentDeskId = entry && !entry.voidedAt ? entry.deskId : null;
+      if (
+        payment.method === dto.method &&
+        (!isCash || currentDeskId === dto.cashDeskId)
+      ) {
+        throw new BadRequestException('Payment method is the same');
+      }
+      const allocations = await tx.allocation.findMany({
+        where: { paymentId: id, voidedAt: null },
+        orderBy: { createdAt: 'asc' },
+      });
+
+      await this.voidInTx(
+        tx,
+        payment,
+        `Змінено спосіб оплати: ${dto.reason}`,
+        userId,
+      );
+
+      const shift =
+        isCash && dto.cashDeskId
+          ? await this.shifts.lockOpenShift(tx, dto.cashDeskId)
+          : null;
+      const created = await tx.payment.create({
+        data: {
+          childId: payment.childId,
           amount: payment.amount,
-          actorId: userId,
+          category: payment.category,
+          method: dto.method,
+          status: PaymentStatus.confirmed,
+          reference: payment.reference,
+          receivedAt: payment.receivedAt,
+          note: payment.note,
+          payerName: payment.payerName,
+          periodFrom: payment.periodFrom,
+          periodTo: payment.periodTo,
+          createdById: userId,
+        },
+      });
+      if (shift) {
+        const child = await tx.child.findUnique({
+          where: { id: payment.childId },
+          include: {
+            group: { select: { institution: { select: { type: true } } } },
+          },
+        });
+        await tx.cashEntry.create({
+          data: {
+            deskId: shift.deskId,
+            shiftId: shift.id,
+            kind: 'income',
+            amount: payment.amount,
+            direction: directionForInstitution(child?.group?.institution.type),
+            paymentId: created.id,
+            createdById: userId,
+          },
         });
       }
-      return updated;
+      if (allocations.length) {
+        await applyAllocations(
+          tx,
+          created.id,
+          allocations.map((a) => ({
+            chargeId: a.chargeId,
+            amount: a.amount.toFixed(2),
+          })),
+          userId,
+        );
+      }
+      return created;
     });
+  }
+
+  private async lockPayment(tx: Prisma.TransactionClient, id: string) {
+    await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${id} FOR UPDATE`;
+    const payment = await tx.payment.findUnique({ where: { id } });
+    if (!payment) throw new NotFoundException('Payment not found');
+    if (payment.voidedAt) throw new BadRequestException('Payment is voided');
+    return payment;
+  }
+
+  private async voidInTx(
+    tx: Prisma.TransactionClient,
+    payment: Payment,
+    reason: string,
+    userId: string,
+  ) {
+    const cash = await this.voidCashEntry(tx, payment, reason, userId);
+
+    const data = {
+      voidedAt: new Date(),
+      voidedById: userId,
+      voidReason: reason,
+    };
+    await tx.allocation.updateMany({
+      where: { paymentId: payment.id, voidedAt: null },
+      data,
+    });
+    const updated = await tx.payment.update({
+      where: { id: payment.id },
+      data,
+    });
+    if (cash) {
+      await this.alerts.create(tx, {
+        deskId: cash.deskId,
+        shiftId: cash.shiftId,
+        entryId: cash.entryId,
+        type: 'payment_void',
+        amount: payment.amount,
+        actorId: userId,
+      });
+    }
+    return updated;
   }
 
   private async voidCashEntry(

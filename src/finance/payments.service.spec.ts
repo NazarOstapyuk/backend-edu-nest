@@ -740,6 +740,258 @@ describe('PaymentsService', () => {
     });
   });
 
+  describe('changeMethod', () => {
+    const original = (over: Record<string, unknown> = {}) =>
+      payment({
+        method: PaymentMethod.card,
+        reference: 'R-1',
+        receivedAt: new Date('2026-11-20T10:00:00Z'),
+        note: 'за листопад',
+        payerName: 'Мама',
+        periodFrom: new Date('2026-11-01T00:00:00Z'),
+        periodTo: new Date('2026-11-30T00:00:00Z'),
+        externalId: null,
+        ...over,
+      });
+    const cashEntry = (over: Record<string, unknown> = {}) => ({
+      id: 'e1',
+      deskId: 'desk-1',
+      shiftId: 's1',
+      direction: 'school',
+      voidedAt: null,
+      ...over,
+    });
+    const change = (dto: {
+      method: PaymentMethod;
+      cashDeskId?: string;
+      reason: string;
+    }) => service.changeMethod('p1', dto, 'u1', fullAdmin);
+
+    beforeEach(() => {
+      mockPrisma.payment.findUnique.mockResolvedValue(original());
+      mockPrisma.payment.update.mockResolvedValue(
+        original({ voidedAt: new Date() }),
+      );
+      mockPrisma.payment.create.mockImplementation(
+        ({ data }: { data: Record<string, unknown> }) =>
+          Promise.resolve({ id: 'p2', ...data }),
+      );
+      mockPrisma.child.findUnique.mockResolvedValue({
+        id: 'child-1',
+        group: { institution: { type: 'school_class' } },
+      });
+    });
+
+    it('turns a card payment into cash in the open shift of the chosen desk', async () => {
+      mockShifts.lockOpenShift.mockResolvedValue({
+        id: 's9',
+        deskId: 'desk-2',
+      });
+
+      await change({
+        method: PaymentMethod.cash,
+        cashDeskId: 'desk-2',
+        reason: 'помилка',
+      });
+
+      expect(mockPrisma.payment.update).toHaveBeenCalledWith({
+        where: { id: 'p1' },
+        data: expect.objectContaining({
+          voidReason: 'Змінено спосіб оплати: помилка',
+        }) as unknown,
+      });
+      expect(mockPrisma.payment.create).toHaveBeenCalledWith({
+        data: {
+          childId: 'child-1',
+          amount: d('1000.00'),
+          category: FinanceCategory.tuition,
+          method: PaymentMethod.cash,
+          status: PaymentStatus.confirmed,
+          reference: 'R-1',
+          receivedAt: new Date('2026-11-20T10:00:00Z'),
+          note: 'за листопад',
+          payerName: 'Мама',
+          periodFrom: new Date('2026-11-01T00:00:00Z'),
+          periodTo: new Date('2026-11-30T00:00:00Z'),
+          createdById: 'u1',
+        },
+      });
+      expect(mockShifts.lockOpenShift).toHaveBeenCalledWith(
+        mockPrisma,
+        'desk-2',
+      );
+      expect(mockPrisma.cashEntry.create).toHaveBeenCalledWith({
+        data: {
+          deskId: 'desk-2',
+          shiftId: 's9',
+          kind: 'income',
+          amount: d('1000.00'),
+          direction: 'school',
+          paymentId: 'p2',
+          createdById: 'u1',
+        },
+      });
+      expect(mockAlerts.create).not.toHaveBeenCalled();
+    });
+
+    it('turns cash from an open shift into card and voids the cash entry', async () => {
+      mockPrisma.payment.findUnique.mockResolvedValue(
+        original({ method: PaymentMethod.cash }),
+      );
+      mockPrisma.cashEntry.findUnique.mockResolvedValue(cashEntry());
+      mockPrisma.cashShift.findUnique.mockResolvedValue({
+        id: 's1',
+        deskId: 'desk-1',
+        closedAt: null,
+      });
+      mockShifts.balance.mockResolvedValue(d('5000.00'));
+
+      await change({ method: PaymentMethod.card, reason: 'оплатили карткою' });
+
+      expect(mockPrisma.cashEntry.update).toHaveBeenCalledWith({
+        where: { id: 'e1' },
+        data: expect.objectContaining({
+          voidReason: 'Змінено спосіб оплати: оплатили карткою',
+        }) as unknown,
+      });
+      expect(mockAlerts.create).toHaveBeenCalledWith(
+        mockPrisma,
+        expect.objectContaining({ type: 'payment_void', entryId: 'e1' }),
+      );
+      expect(mockShifts.lockOpenShift).not.toHaveBeenCalled();
+      expect(mockPrisma.cashEntry.create).not.toHaveBeenCalled();
+      const created = (
+        mockPrisma.payment.create.mock.calls[0] as [
+          { data: { method: string } },
+        ]
+      )[0];
+      expect(created.data.method).toBe(PaymentMethod.card);
+    });
+
+    it('corrects a closed shift through the open one', async () => {
+      mockPrisma.payment.findUnique.mockResolvedValue(
+        original({ method: PaymentMethod.cash }),
+      );
+      mockPrisma.cashEntry.findUnique.mockResolvedValue(cashEntry());
+      mockPrisma.cashShift.findUnique.mockResolvedValue({
+        id: 's1',
+        deskId: 'desk-1',
+        closedAt: new Date(),
+      });
+      mockShifts.lockOpenShift.mockResolvedValue({
+        id: 's2',
+        deskId: 'desk-1',
+      });
+      mockShifts.balance.mockResolvedValue(d('5000.00'));
+      mockPrisma.cashEntry.create.mockResolvedValue({ id: 'e2' });
+
+      await change({ method: PaymentMethod.bank_transfer, reason: 'переказ' });
+
+      expect(mockPrisma.cashEntry.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          kind: 'correction',
+          shiftId: 's2',
+          sign: -1,
+          correctsId: 'e1',
+          comment: 'Скасування оплати: Змінено спосіб оплати: переказ',
+        }) as unknown,
+      });
+      expect(mockPrisma.payment.create).toHaveBeenCalled();
+    });
+
+    it('moves the allocations to the new payment', async () => {
+      mockPrisma.allocation.findMany.mockResolvedValueOnce([
+        { id: 'a1', chargeId: 'c1', amount: d('600.00') },
+      ]);
+      mockPrisma.charge.findMany.mockResolvedValue([charge()]);
+
+      await change({ method: PaymentMethod.bank_transfer, reason: 'x' });
+
+      expect(mockPrisma.allocation.updateMany).toHaveBeenCalledWith({
+        where: { paymentId: 'p1', voidedAt: null },
+        data: expect.anything() as unknown,
+      });
+      expect(mockPrisma.allocation.create).toHaveBeenCalledWith({
+        data: {
+          paymentId: 'p2',
+          chargeId: 'c1',
+          amount: '600.00',
+          createdById: 'u1',
+        },
+      });
+    });
+
+    it('refuses cash without a desk', async () => {
+      await expect(
+        change({ method: PaymentMethod.cash, reason: 'x' }),
+      ).rejects.toThrow('Cash desk is required');
+      expect(mockPrisma.payment.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses when no shift is open on the chosen desk', async () => {
+      mockShifts.lockOpenShift.mockRejectedValue(
+        new BadRequestException('No open cash shift'),
+      );
+      await expect(
+        change({
+          method: PaymentMethod.cash,
+          cashDeskId: 'desk-2',
+          reason: 'x',
+        }),
+      ).rejects.toThrow('No open cash shift');
+      expect(mockPrisma.payment.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses online payments', async () => {
+      mockPrisma.payment.findUnique.mockResolvedValue(
+        original({ method: PaymentMethod.online, externalId: 'inv-1' }),
+      );
+      await expect(
+        change({ method: PaymentMethod.card, reason: 'x' }),
+      ).rejects.toThrow('Online payment method cannot be changed');
+      expect(mockPrisma.payment.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses the same method', async () => {
+      await expect(
+        change({ method: PaymentMethod.card, reason: 'x' }),
+      ).rejects.toThrow('Payment method is the same');
+    });
+
+    it('allows moving cash to another desk', async () => {
+      mockPrisma.payment.findUnique.mockResolvedValue(
+        original({ method: PaymentMethod.cash }),
+      );
+      mockPrisma.cashEntry.findUnique.mockResolvedValue(
+        cashEntry({ voidedAt: new Date() }),
+      );
+      mockShifts.lockOpenShift.mockResolvedValue({
+        id: 's9',
+        deskId: 'desk-2',
+      });
+
+      await change({
+        method: PaymentMethod.cash,
+        cashDeskId: 'desk-2',
+        reason: 'x',
+      });
+      expect(mockPrisma.payment.create).toHaveBeenCalled();
+    });
+
+    it('refuses a voided payment', async () => {
+      mockPrisma.payment.findUnique.mockResolvedValue(
+        original({ voidedAt: new Date() }),
+      );
+      await expect(
+        change({
+          method: PaymentMethod.cash,
+          cashDeskId: 'desk-2',
+          reason: 'x',
+        }),
+      ).rejects.toThrow('Payment is voided');
+    });
+  });
+
   describe('voidAllocation', () => {
     it('voids an active allocation and returns the child id', async () => {
       mockPrisma.allocation.findUnique.mockResolvedValue({
