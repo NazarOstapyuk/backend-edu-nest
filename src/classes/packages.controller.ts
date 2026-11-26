@@ -18,9 +18,11 @@ import type { AuthenticatedUser } from '../common/types/authenticated-user.type'
 import { VoidDto } from '../finance/dto/void.dto';
 import { ClearExpiryDto } from './dto/clear-expiry.dto';
 import { ExtendPackageDto } from './dto/extend-package.dto';
+import { FixTariffMismatchesDto } from './dto/fix-tariff-mismatches.dto';
 import { PurchasePackageDto } from './dto/purchase-package.dto';
 import { ReconcilePackageDto } from './dto/reconcile-package.dto';
 import { LegacyService } from './legacy.service';
+import { PackageTariffRepairService } from './package-tariff-repair.service';
 import { PackagesService } from './packages.service';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -30,6 +32,7 @@ export class PackagesController {
   constructor(
     private packages: PackagesService,
     private legacy: LegacyService,
+    private repair: PackageTariffRepairService,
   ) {}
 
   @Get('children/:childId/packages')
@@ -90,6 +93,20 @@ export class PackagesController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.packages.clearExpiry(dto.tariffId, dto.reason, user.id);
+  }
+
+  @Get('packages/tariff-mismatches')
+  tariffMismatches(@CurrentUser() user: AuthenticatedUser) {
+    return this.repair.preview(user);
+  }
+
+  @Post('packages/tariff-mismatches/fix')
+  @HttpCode(200)
+  fixTariffMismatches(
+    @Body() dto: FixTariffMismatchesDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.repair.fix(dto, user);
   }
 
   @Get('packages/reconciliation')

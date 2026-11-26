@@ -7,6 +7,7 @@ import { LegacyService } from './legacy.service';
 import { LessonsService } from './lessons.service';
 import { PackageDiscountsController } from './package-discounts.controller';
 import { PackageDiscountsService } from './package-discounts.service';
+import { PackageTariffRepairService } from './package-tariff-repair.service';
 import { PackagesController } from './packages.controller';
 import { PackagesService } from './packages.service';
 
@@ -24,6 +25,7 @@ import { PackagesService } from './packages.service';
     PackagesService,
     LegacyService,
     PackageDiscountsService,
+    PackageTariffRepairService,
   ],
 })
 export class ClassesModule {}
