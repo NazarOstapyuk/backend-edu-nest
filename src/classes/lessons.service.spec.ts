@@ -248,11 +248,14 @@ describe('LessonsService.mark', () => {
     expect(mockPrisma.sessionUsage.create).toHaveBeenCalledWith({
       data: { attendanceId: 'a-new', packageId: 'p1' },
     });
-    expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(2);
+    expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(3);
     expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       mockPrisma.lessonAttendance.findMany.mock.invocationCallOrder[0],
     );
     expect(mockPrisma.$queryRaw.mock.invocationCallOrder[1]).toBeLessThan(
+      mockPrisma.lessonAttendance.create.mock.invocationCallOrder[0],
+    );
+    expect(mockPrisma.$queryRaw.mock.invocationCallOrder[2]).toBeLessThan(
       mockPrisma.package.findMany.mock.invocationCallOrder[0],
     );
   });
@@ -366,6 +369,16 @@ describe('LessonsService.mark', () => {
         data: voided,
       });
       expect(mockPrisma.sessionUsage.create).not.toHaveBeenCalled();
+      const packageLock = mockPrisma.$queryRaw.mock.calls.findIndex(
+        (c: unknown[]) =>
+          (c[0] as string[]).join('?').includes('FROM "Package"'),
+      );
+      expect(packageLock).toBeGreaterThan(0);
+      expect(
+        mockPrisma.$queryRaw.mock.invocationCallOrder[packageLock],
+      ).toBeLessThan(
+        mockPrisma.sessionUsage.update.mock.invocationCallOrder[0],
+      );
     });
 
     it('voids a single-lesson charge on correction', async () => {
@@ -520,6 +533,42 @@ describe('LessonsService.mark', () => {
 
       expect(mockPrisma.sessionUsage.create).toHaveBeenCalledWith({
         data: { attendanceId: 'a-new', packageId: 'legacy' },
+      });
+    });
+
+    it('keeps using an old-tariff package this group already used', async () => {
+      mockPrisma.package.findMany.mockResolvedValue([
+        packageRow({
+          id: 'old',
+          tariffId: 't-old',
+          usages: [
+            { voidedAt: null, attendance: { lesson: { classGroupId: 'g1' } } },
+          ],
+        }),
+      ]);
+
+      await markPresent();
+
+      expect(mockPrisma.sessionUsage.create).toHaveBeenCalledWith({
+        data: { attendanceId: 'a-new', packageId: 'old' },
+      });
+    });
+
+    it('never takes an old-tariff package used only by another group', async () => {
+      mockPrisma.package.findMany.mockResolvedValue([
+        packageRow({
+          id: 'old',
+          tariffId: 't-old',
+          usages: [
+            { voidedAt: null, attendance: { lesson: { classGroupId: 'g2' } } },
+          ],
+        }),
+      ]);
+
+      await markPresent();
+
+      expect(mockPrisma.sessionUsage.create).toHaveBeenCalledWith({
+        data: { attendanceId: 'a-new', chargeId: 'ch-new' },
       });
     });
 

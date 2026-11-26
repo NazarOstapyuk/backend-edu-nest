@@ -80,6 +80,7 @@ export function pickPackage<T extends PackageLike>(
 }
 
 export interface GroupPackageScope {
+  groupId: string;
   packageTariffId: string | null;
   otherTariffIds: string[];
 }
@@ -94,24 +95,43 @@ export function groupPackageScope(group: {
   for (const g of group.direction.groups)
     if (g.id !== group.id && g.packageTariffId && g.packageTariffId !== own)
       others.add(g.packageTariffId);
-  return { packageTariffId: own, otherTariffIds: [...others] };
+  return {
+    groupId: group.id,
+    packageTariffId: own,
+    otherTariffIds: [...others],
+  };
 }
 
 export function packageFitsGroup(
   tariffId: string | null | undefined,
   scope: GroupPackageScope,
+  usedByGroupIds: string[] = [],
 ): boolean {
   if (!scope.packageTariffId || !tariffId) return true;
-  return (
-    tariffId === scope.packageTariffId ||
-    !scope.otherTariffIds.includes(tariffId)
-  );
+  if (tariffId === scope.packageTariffId) return true;
+  if (scope.otherTariffIds.includes(tariffId)) return false;
+  return usedByGroupIds.includes(scope.groupId);
 }
 
-export const packagesForGroup = <T extends { tariffId?: string | null }>(
+export interface ScopedUsage {
+  voidedAt: Date | null;
+  attendance?: { lesson: { classGroupId: string } } | null;
+}
+
+export const usageGroupIds = (usages: ScopedUsage[]): string[] =>
+  usages.flatMap((u) =>
+    !u.voidedAt && u.attendance ? [u.attendance.lesson.classGroupId] : [],
+  );
+
+export const packagesForGroup = <
+  T extends { tariffId?: string | null; usages: ScopedUsage[] },
+>(
   packages: T[],
   scope: GroupPackageScope,
-): T[] => packages.filter((p) => packageFitsGroup(p.tariffId, scope));
+): T[] =>
+  packages.filter((p) =>
+    packageFitsGroup(p.tariffId, scope, usageGroupIds(p.usages)),
+  );
 
 export type PackageBlockReason =
   | 'none'

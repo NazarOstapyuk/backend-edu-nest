@@ -203,6 +203,7 @@ describe('PackageDiscountsService', () => {
       mockPrisma.tariff.findUnique.mockResolvedValue({
         id: 'tp',
         institutionId: null,
+        isActive: true,
       });
       await service.create('child-1', { ...dto, tariffId: 'tp' }, actor);
 
@@ -251,11 +252,24 @@ describe('PackageDiscountsService', () => {
       mockPrisma.tariff.findUnique.mockResolvedValue({
         id: 'tp',
         institutionId: null,
+        isActive: true,
       });
       mockPrisma.classGroup.findFirst.mockResolvedValue(null);
       await expect(
         service.create('child-1', { ...dto, tariffId: 'tp' }, actor),
       ).rejects.toThrow('Tariff is not a package of this direction');
+      expect(mockPrisma.packageDiscount.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses an inactive tariff', async () => {
+      mockPrisma.tariff.findUnique.mockResolvedValue({
+        id: 'tp',
+        institutionId: null,
+        isActive: false,
+      });
+      await expect(
+        service.create('child-1', { ...dto, tariffId: 'tp' }, actor),
+      ).rejects.toThrow('Tariff is not active');
       expect(mockPrisma.packageDiscount.create).not.toHaveBeenCalled();
     });
 

@@ -142,7 +142,9 @@ export class PackageDiscountsService {
         throw new BadRequestException(
           'Tariff is not a package of this direction',
         );
-      await this.assertOffered(directionId, tariffId, user);
+      const tariff = await this.assertOffered(directionId, tariffId, user);
+      if (!tariff.isActive)
+        throw new BadRequestException('Tariff is not active');
     }
     const value = money(dto.value);
     if (!validValue(dto.type, value))

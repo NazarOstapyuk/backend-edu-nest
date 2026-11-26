@@ -232,6 +232,7 @@ describe('package scope of a group', () => {
 
   it('lists the package tariffs of the other groups', () => {
     expect(scopeOf('piano', 't-piano')).toEqual({
+      groupId: 'piano',
       packageTariffId: 't-piano',
       otherTariffIds: ['t-mine'],
     });
@@ -248,8 +249,27 @@ describe('package scope of a group', () => {
     expect(packageFitsGroup(null, scopeOf('free', null))).toBe(true);
   });
 
-  it('keeps a tariff no other group offers usable', () => {
-    expect(packageFitsGroup('t-old', scopeOf('piano', 't-piano'))).toBe(true);
+  it('keeps an old tariff only for the groups that already used it', () => {
+    const scope = scopeOf('piano', 't-piano');
+    expect(packageFitsGroup('t-old', scope, ['piano'])).toBe(true);
+    expect(packageFitsGroup('t-old', scope, ['mine'])).toBe(false);
+    expect(packageFitsGroup('t-old', scope)).toBe(false);
+  });
+
+  it('reads the groups of the active usages of an old-tariff package', () => {
+    const used = (groupId: string, voidedAt: Date | null = null) => ({
+      voidedAt,
+      attendance: { lesson: { classGroupId: groupId } },
+    });
+    const old = {
+      ...pkg({ id: 'old' }),
+      tariffId: 't-old',
+      usages: [used('piano'), used('mine', new Date())],
+    };
+    expect(
+      packagesForGroup([old], scopeOf('piano', 't-piano')).map((p) => p.id),
+    ).toEqual(['old']);
+    expect(packagesForGroup([old], scopeOf('mine', 't-mine'))).toEqual([]);
   });
 
   it('keeps the whole direction for a group without a package tariff', () => {

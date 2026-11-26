@@ -60,6 +60,10 @@ const usage = (
     id: packageId,
     tariffId,
     purchaseDate: day('2026-10-01'),
+    usages: [] as {
+      voidedAt: Date | null;
+      attendance: { lesson: { classGroupId: string } };
+    }[],
     tariff: {
       id: tariffId,
       name: tariffId === 'tp' ? 'Фортепіано 4' : 'Майнкрафт 4',
@@ -228,6 +232,46 @@ describe('PackageTariffRepairService', () => {
       ]);
     });
 
+    it('keeps usages on an old-tariff package of the same group', async () => {
+      const old = usage(U1, 'po', 't-old', 'g-piano', '2026-10-10');
+      usages = [
+        {
+          ...old,
+          package: {
+            ...old.package,
+            usages: [
+              {
+                voidedAt: null,
+                attendance: { lesson: { classGroupId: 'g-piano' } },
+              },
+            ],
+          },
+        },
+      ];
+      const result = await service.preview(root);
+      expect(result.items).toEqual([]);
+    });
+
+    it('flags an old-tariff package that another group used', async () => {
+      const old = usage(U1, 'po', 't-old', 'g-piano', '2026-10-10');
+      usages = [
+        {
+          ...old,
+          package: {
+            ...old.package,
+            usages: [
+              {
+                voidedAt: null,
+                attendance: { lesson: { classGroupId: 'g-mine' } },
+              },
+            ],
+          },
+        },
+      ];
+      const result = await service.preview(root);
+      expect(result.items.map((i) => i.usageId)).toEqual([U1]);
+    });
+
     it('returns nothing when every usage fits', async () => {
       usages = [usages[1]];
       const result = await service.preview(root);
@@ -251,7 +295,15 @@ describe('PackageTariffRepairService', () => {
     it('moves the usage after locking usages and packages, with an audit record', async () => {
       await expect(run()).resolves.toEqual({ moved: 1, skipped: [] });
 
+      expect(mockPrisma.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        { timeout: 120_000, maxWait: 10_000 },
+      );
       expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(2);
+      const sql = (call: number) =>
+        (mockPrisma.$queryRaw.mock.calls[call] as [string[]])[0].join('?');
+      expect(sql(0)).toContain('FROM "Package"');
+      expect(sql(1)).toContain('FROM "SessionUsage"');
       expect(mockPrisma.$queryRaw.mock.invocationCallOrder[1]).toBeLessThan(
         mockPrisma.package.findMany.mock.invocationCallOrder[0],
       );

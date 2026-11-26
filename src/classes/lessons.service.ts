@@ -41,7 +41,12 @@ import {
 
 const packageConsumeInclude = {
   extensions: { select: { newExpiresAt: true, createdAt: true } },
-  usages: { select: { voidedAt: true } },
+  usages: {
+    select: {
+      voidedAt: true,
+      attendance: { select: { lesson: { select: { classGroupId: true } } } },
+    },
+  },
 } satisfies Prisma.PackageInclude;
 
 const markGroupInclude = {
@@ -279,6 +284,7 @@ export class LessonsService {
             'Child is not a member of this group on this date',
           );
         }
+        await this.lockPackages(tx, item.childId, group.directionId);
         if (existing) {
           if (isTeacher && isLate)
             throw new ForbiddenException(
@@ -347,6 +353,14 @@ export class LessonsService {
     await tx.lessonAttendance.update({ where: { id: attendance.id }, data });
   }
 
+  private async lockPackages(
+    tx: Prisma.TransactionClient,
+    childId: string,
+    directionId: string,
+  ) {
+    await tx.$queryRaw`SELECT id FROM "Package" WHERE "childId" = ${childId} AND "directionId" = ${directionId} ORDER BY id FOR UPDATE`;
+  }
+
   private async consume(
     tx: Prisma.TransactionClient,
     group: MarkGroup,
@@ -355,7 +369,7 @@ export class LessonsService {
     date: Date,
     userId: string,
   ) {
-    await tx.$queryRaw`SELECT id FROM "Package" WHERE "childId" = ${childId} AND "directionId" = ${group.directionId} ORDER BY id FOR UPDATE`;
+    await this.lockPackages(tx, childId, group.directionId);
     const packages = packagesForGroup(
       await tx.package.findMany({
         where: { childId, directionId: group.directionId },

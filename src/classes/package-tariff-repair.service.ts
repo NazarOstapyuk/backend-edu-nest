@@ -7,11 +7,14 @@ import {
   groupPackageScope,
   packageFitsGroup,
   packageRemaining,
+  usageGroupIds,
 } from './consumption';
 import { FixTariffMismatchesDto } from './dto/fix-tariff-mismatches.dto';
 import { type RepairUsage, planTariffMoves } from './tariff-repair';
 
 type Db = Prisma.TransactionClient | PrismaService;
+
+const FIX_TRANSACTION = { timeout: 120_000, maxWait: 10_000 };
 
 const personSelect = {
   select: { id: true, firstName: true, lastName: true },
@@ -25,6 +28,14 @@ const usageInclude = {
       tariffId: true,
       purchaseDate: true,
       tariff: tariffSelect,
+      usages: {
+        select: {
+          voidedAt: true,
+          attendance: {
+            select: { lesson: { select: { classGroupId: true } } },
+          },
+        },
+      },
     },
   },
   attendance: {
@@ -101,7 +112,14 @@ export class PackageTariffRepairService {
     const mismatched = usages.flatMap((u) => {
       const group = groupById.get(u.attendance.lesson.classGroupId);
       if (!u.package || !group?.packageTariffId) return [];
-      if (packageFitsGroup(u.package.tariffId, scopeOf(group))) return [];
+      if (
+        packageFitsGroup(
+          u.package.tariffId,
+          scopeOf(group),
+          usageGroupIds(u.package.usages),
+        )
+      )
+        return [];
       return [
         {
           usage: u,
@@ -218,7 +236,6 @@ export class PackageTariffRepairService {
     const reason = dto.reason.trim();
 
     return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "SessionUsage" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
       const rows = await tx.sessionUsage.findMany({
         where: { id: { in: ids } },
         select: { id: true, attendance: { select: { childId: true } } },
@@ -228,6 +245,7 @@ export class PackageTariffRepairService {
       ].sort();
       if (childIds.length)
         await tx.$queryRaw`SELECT id FROM "Package" WHERE "childId" IN (${Prisma.join(childIds)}) ORDER BY id FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "SessionUsage" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
 
       const skipped: { usageId: string; reason: SkipReason }[] = [];
       const found = new Set(rows.map((r) => r.id));
@@ -282,6 +300,6 @@ export class PackageTariffRepairService {
         moved += 1;
       }
       return { moved, skipped };
-    });
+    }, FIX_TRANSACTION);
   }
 }
