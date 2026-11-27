@@ -399,7 +399,7 @@ describe('PackageDiscountsService', () => {
       expect(created).toMatchObject({
         childId: 'child-1',
         category: FinanceCategory.extra_classes,
-        description: 'Пакет 4 (Малювання), 03.11.2026, знижка 400.00 грн',
+        description: 'Пакет 4 (Малювання), 03.11.2026, знижка 400,00 грн',
         sourceType: ChargeSource.extra_package,
         sourceId: 'p1',
         periodStart: day('2026-11-03'),
@@ -493,7 +493,7 @@ describe('PackageDiscountsService', () => {
         mockPrisma,
         expect.objectContaining({
           before: { price: '2100.00', discount: 'знижка 10%' },
-          after: { price: '1700.00', discount: 'знижка 400.00 грн' },
+          after: { price: '1700.00', discount: 'знижка 400,00 грн' },
         }),
       );
     });
@@ -507,7 +507,7 @@ describe('PackageDiscountsService', () => {
         firstArg<{ data: { description: string } }>(mockPrisma.charge.create)
           .data.description,
       ).toBe(
-        'Пакет 4 (Малювання), 03.11.2026: автопродовження, знижка 400.00 грн',
+        'Пакет 4 (Малювання), 03.11.2026: автопродовження, знижка 400,00 грн',
       );
     });
 

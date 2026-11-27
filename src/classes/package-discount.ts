@@ -1,5 +1,5 @@
 import { PackageDiscountType, Prisma } from '@prisma/client';
-import { formatMoney } from '../finance/finance-calc';
+import { formatUaMoney } from '../finance/finance-calc';
 
 export interface DiscountLike {
   id: string;
@@ -68,10 +68,10 @@ export const discountNote = (
   discount: Pick<DiscountLike, 'type' | 'value'>,
 ): string => {
   if (discount.type === PackageDiscountType.custom_price)
-    return `ціна зі знижкою ${formatMoney(discount.value)} грн`;
+    return `ціна зі знижкою ${formatUaMoney(discount.value)} грн`;
   if (discount.type === PackageDiscountType.discount_percent)
     return `знижка ${new Prisma.Decimal(discount.value).toString()}%`;
-  return `знижка ${formatMoney(discount.value)} грн`;
+  return `знижка ${formatUaMoney(discount.value)} грн`;
 };
 
 export const discountsForChildOn = (

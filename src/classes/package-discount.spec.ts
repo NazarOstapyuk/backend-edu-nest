@@ -128,7 +128,7 @@ describe('tariff scope', () => {
 
 describe('discountNote', () => {
   it('describes each type', () => {
-    expect(discountNote(discount())).toBe('знижка 400.00 грн');
+    expect(discountNote(discount())).toBe('знижка 400,00 грн');
     expect(
       discountNote({
         type: PackageDiscountType.discount_percent,
@@ -140,6 +140,6 @@ describe('discountNote', () => {
         type: PackageDiscountType.custom_price,
         value: dec('1700'),
       }),
-    ).toBe('ціна зі знижкою 1700.00 грн');
+    ).toBe('ціна зі знижкою 1 700,00 грн');
   });
 });

@@ -199,7 +199,7 @@ describe('PackagesService', () => {
       }>(mockPrisma.charge.create);
       expect(charge.data.amount.toFixed(2)).toBe('1700.00');
       expect(charge.data.description).toBe(
-        'LEGO пакет 4 (LEGO), 01.10.2026, знижка 400.00 грн',
+        'LEGO пакет 4 (LEGO), 01.10.2026, знижка 400,00 грн',
       );
     });
 

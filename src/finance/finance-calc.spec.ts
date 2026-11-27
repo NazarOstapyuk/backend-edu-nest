@@ -4,6 +4,7 @@ import {
   PaymentLike,
   chargeState,
   formatMoney,
+  formatUaMoney,
   money,
   suggestAllocation,
   summarize,
@@ -41,6 +42,15 @@ describe('formatMoney', () => {
 
   it('never returns negative zero', () => {
     expect(formatMoney(d('0').negated())).toBe('0.00');
+  });
+});
+
+describe('formatUaMoney', () => {
+  it('groups thousands and uses a decimal comma', () => {
+    expect(formatUaMoney('1700')).toBe('1 700,00');
+    expect(formatUaMoney('1234567.5')).toBe('1 234 567,50');
+    expect(formatUaMoney('400')).toBe('400,00');
+    expect(formatUaMoney('-1200.10')).toBe('-1 200,10');
   });
 });
 

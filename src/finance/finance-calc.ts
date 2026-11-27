@@ -60,6 +60,13 @@ export const formatMoney = (value: MoneyInput): string => {
   return (decimal.isZero() ? new Prisma.Decimal(0) : decimal).toFixed(2);
 };
 
+export const formatUaMoney = (value: MoneyInput): string => {
+  const [whole, cents] = formatMoney(value).split('.');
+  const sign = whole.startsWith('-') ? '-' : '';
+  const digits = sign ? whole.slice(1) : whole;
+  return `${sign}${digits.replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0')},${cents}`;
+};
+
 export const sumMoney = (values: MoneyInput[]): Money =>
   values.reduce<Money>((acc, value) => acc.plus(value), new Prisma.Decimal(0));
 
