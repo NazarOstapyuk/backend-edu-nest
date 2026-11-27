@@ -260,6 +260,33 @@ describe('LessonsService.mark', () => {
     );
   });
 
+  it('locks the packages of all marked children in one ordered query before any mark', async () => {
+    mockPrisma.classGroupMember.findMany.mockResolvedValue([
+      { childId: 'c1' },
+      { childId: 'c2' },
+    ]);
+    await service.mark(
+      'g1',
+      '2026-10-11',
+      {
+        marks: [
+          { childId: 'c2', status: AttendanceStatus.present },
+          { childId: 'c1', status: AttendanceStatus.present },
+        ],
+      },
+      teacher,
+      TODAY,
+    );
+
+    const call = mockPrisma.$queryRaw.mock.calls[1] as [string[], ...unknown[]];
+    expect(call[0].join('?')).toContain('"childId" IN (');
+    expect(call[0].join('?')).toContain('ORDER BY id FOR UPDATE');
+    expect(call[2]).toBe('d1');
+    expect(mockPrisma.$queryRaw.mock.invocationCallOrder[1]).toBeLessThan(
+      mockPrisma.lessonAttendance.create.mock.invocationCallOrder[0],
+    );
+  });
+
   it('charges a single lesson when no package is usable', async () => {
     mockPrisma.package.findMany.mockResolvedValue([]);
 
