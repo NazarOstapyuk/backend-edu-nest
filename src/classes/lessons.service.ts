@@ -75,7 +75,12 @@ const memberOnDate = (classGroupId: string, date: Date) => ({
 export class LessonsService {
   constructor(private prisma: PrismaService) {}
 
-  async getRoster(groupId: string, dateValue: string, user: AuthenticatedUser) {
+  async getRoster(
+    groupId: string,
+    dateValue: string,
+    user: AuthenticatedUser,
+    guestIds: string[] = [],
+  ) {
     const group = await this.prisma.classGroup.findUnique({
       where: { id: groupId },
       include: markGroupInclude,
@@ -105,6 +110,14 @@ export class LessonsService {
     >();
     members.forEach((m) => children.set(m.childId, m.child));
     lesson?.attendances.forEach((a) => children.set(a.childId, a.child));
+    const extra = [...new Set(guestIds)].filter((id) => !children.has(id));
+    if (extra.length)
+      (
+        await this.prisma.child.findMany({
+          where: { id: { in: extra } },
+          select: { id: true, firstName: true, lastName: true },
+        })
+      ).forEach((c) => children.set(c.id, c));
     const memberIds = new Set(members.map((m) => m.childId));
 
     const packages = await this.prisma.package.findMany({
@@ -247,7 +260,7 @@ export class LessonsService {
       throw new BadRequestException('Duplicate child in marks');
     const found = await this.prisma.child.findMany({
       where: { id: { in: ids } },
-      select: { id: true },
+      select: { id: true, firstName: true, lastName: true },
     });
     if (found.length !== ids.length)
       throw new NotFoundException('Child not found');
@@ -315,7 +328,7 @@ export class LessonsService {
             tx,
             group,
             attendance.id,
-            item.childId,
+            found.find((c) => c.id === item.childId)!,
             date,
             user.id,
           );
@@ -365,10 +378,11 @@ export class LessonsService {
     tx: Prisma.TransactionClient,
     group: MarkGroup,
     attendanceId: string,
-    childId: string,
+    child: { id: string; firstName: string; lastName: string },
     date: Date,
     userId: string,
   ) {
+    const childId = child.id;
     await this.lockPackages(tx, childId, group.directionId);
     const packages = packagesForGroup(
       await tx.package.findMany({
@@ -392,7 +406,13 @@ export class LessonsService {
       ? priceOn(group.singleTariff.prices, date)
       : null;
     if (!group.singleTariff || !price)
-      throw new BadRequestException('No price for this date');
+      throw new BadRequestException({
+        statusCode: 400,
+        error: 'Bad Request',
+        message: 'No price for this date',
+        childId,
+        childName: `${child.lastName.trim()} ${child.firstName.trim()}`,
+      });
     const charge = await tx.charge.create({
       data: {
         childId,

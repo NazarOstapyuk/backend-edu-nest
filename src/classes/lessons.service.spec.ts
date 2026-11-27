@@ -115,7 +115,9 @@ describe('LessonsService.mark', () => {
     mockPrisma.classGroup.findUnique.mockResolvedValue(group());
     mockPrisma.child.findMany.mockImplementation(
       ({ where }: { where: { id: { in: string[] } } }) =>
-        Promise.resolve(where.id.in.map((id) => ({ id }))),
+        Promise.resolve(
+          where.id.in.map((id) => ({ id, firstName: 'Ім', lastName: 'Пр' })),
+        ),
     );
     mockPrisma.$executeRaw.mockResolvedValue(1);
     mockPrisma.$queryRaw.mockResolvedValue([{ id: 'l1' }]);
@@ -345,6 +347,27 @@ describe('LessonsService.mark', () => {
         TODAY,
       ),
     ).rejects.toThrow('No price for this date');
+  });
+
+  it('names the child that has neither a package nor a price', async () => {
+    mockPrisma.package.findMany.mockResolvedValue([]);
+    mockPrisma.classGroup.findUnique.mockResolvedValue(
+      group({ singleTariff: null }),
+    );
+    mockPrisma.child.findMany.mockResolvedValue([
+      { id: 'c1', firstName: 'Ольга', lastName: 'Коваль' },
+    ]);
+
+    const error = await service
+      .mark('g1', '2026-10-11', mark(AttendanceStatus.present), admin, TODAY)
+      .catch((e: { getResponse: () => unknown }) => e.getResponse());
+    expect(error).toEqual({
+      statusCode: 400,
+      error: 'Bad Request',
+      message: 'No price for this date',
+      childId: 'c1',
+      childName: 'Коваль Ольга',
+    });
   });
 
   describe('corrections', () => {
@@ -1070,6 +1093,33 @@ describe('LessonsService.getRoster', () => {
       reason: 'none',
       date: null,
       packageId: null,
+    });
+  });
+
+  it('adds requested guests with their package info', async () => {
+    mockPrisma.classGroup.findUnique.mockResolvedValue(group());
+    mockPrisma.lesson.findUnique.mockResolvedValue(null);
+    mockPrisma.classGroupMember.findMany.mockResolvedValue([]);
+    mockPrisma.child.findMany.mockResolvedValue([
+      { id: 'c9', firstName: 'Guest', lastName: 'Gee' },
+    ]);
+    mockPrisma.package.findMany.mockResolvedValue([
+      { ...packageRow({ id: 'pg' }), childId: 'c9' },
+    ]);
+
+    const roster = await service.getRoster('g1', '2026-10-11', admin, ['c9']);
+
+    expect(mockPrisma.child.findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['c9'] } },
+      select: { id: true, firstName: true, lastName: true },
+    });
+    expect(roster.rows).toHaveLength(1);
+    expect(roster.rows[0]).toMatchObject({
+      child: { id: 'c9' },
+      isMember: false,
+      attendance: null,
+      packageInfo: { packageId: 'pg', remaining: 4 },
+      packageBlock: null,
     });
   });
 });

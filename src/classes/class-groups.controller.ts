@@ -7,6 +7,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { PermissionArea, PermissionLevel, Role } from '@prisma/client';
@@ -23,6 +24,15 @@ import { EndMemberDto } from './dto/end-member.dto';
 import { MarkLessonDto } from './dto/mark-lesson.dto';
 import { UpdateClassGroupDto } from './dto/update-class-group.dto';
 import { LessonsService } from './lessons.service';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const guestIdsOf = (value?: string): string[] =>
+  (value ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter((id) => UUID.test(id))
+    .slice(0, 50);
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(Role.teacher)
@@ -88,8 +98,9 @@ export class ClassGroupsController {
     @Param('id') id: string,
     @Param('date') date: string,
     @CurrentUser() user: AuthenticatedUser,
+    @Query('guests') guests?: string,
   ) {
-    return this.lessons.getRoster(id, date, user);
+    return this.lessons.getRoster(id, date, user, guestIdsOf(guests));
   }
 
   @Permission(PermissionArea.classes, PermissionLevel.edit)

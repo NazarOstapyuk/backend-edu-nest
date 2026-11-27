@@ -84,6 +84,8 @@ describe('package consumption scoped to the group tariff (real DB)', () => {
     const res = await mark(w, 'Малювання', '2026-09-03', [{ childId: child }]);
     expect(res.status).toBe(400);
     expect(res.body.message).toBe('No price for this date');
+    expect(res.body.childId).toBe(child);
+    expect(res.body.childName).toMatch(/^Прізвище\d+ Дитина\d+$/);
     expect(
       await h.prisma.lessonAttendance.count({ where: { childId: child } }),
     ).toBe(0);
@@ -273,5 +275,22 @@ describe('package consumption scoped to the group tariff (real DB)', () => {
     await mark(w, 'LEGO (3-6)', '2026-09-03', [{ childId: child }]);
     const usage = await activeUsageOf(w, 'LEGO (3-6)', '2026-09-03', child);
     expect(usage?.packageId).toBeNull();
+  });
+
+  it('the roster shows requested guests with a fitting package', async () => {
+    const child = await addChild(w, ['LEGO (1-3)']);
+    const own = await buy(w, child, 'LEGO (3-6)', '2026-09-01');
+    const res = await api(w).get(
+      `/class-groups/${w.groups['LEGO (3-6)'].id}/lessons/2026-09-02?guests=${child},not-a-uuid`,
+    );
+    expect(res.status).toBe(200);
+    const row = res.body.rows.find(
+      (r: { child: { id: string } }) => r.child.id === child,
+    );
+    expect(row).toMatchObject({
+      isMember: false,
+      packageInfo: { packageId: own },
+      packageBlock: null,
+    });
   });
 });
