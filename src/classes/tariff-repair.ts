@@ -93,6 +93,8 @@ export function replayUsages(
     const current = byId.get(u.packageId);
     fitsCurrent.set(u.id, !!current && fits(current, u));
   }
-  kept.forEach((id) => pinned.delete(id));
-  return { target, unplaced: pinned, fitsCurrent };
+  const unplaced = new Set(
+    [...pinned].filter((id) => !kept.has(id) && !fitsCurrent.get(id)),
+  );
+  return { target, unplaced, fitsCurrent };
 }

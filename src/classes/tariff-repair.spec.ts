@@ -108,7 +108,7 @@ describe('replayUsages', () => {
     );
     expect(r.target.get('p1')).toBe('mine');
     expect(r.target.get('m1')).toBe('mine');
-    expect([...r.unplaced].sort()).toEqual(['m1', 'p1']);
+    expect([...r.unplaced]).toEqual(['p1']);
   });
 
   it('legacy packages fit every group, groups without a tariff take any package', () => {
@@ -149,5 +149,20 @@ describe('replayUsages', () => {
       scopes,
     );
     expect(r.unplaced.has('u1')).toBe(true);
+  });
+
+  it('a fitting usage that cannot be re-placed stays without being unplaced', () => {
+    const r = replayUsages(
+      [pkg({ sessionsTotal: 1 }), mine()],
+      [
+        usage({ id: 'mis', packageId: 'mine', date: day('2026-10-05') }),
+        usage({ id: 'fit', packageId: 'piano', date: day('2026-10-10') }),
+      ],
+      scopes,
+    );
+    expect(r.fitsCurrent.get('fit')).toBe(true);
+    expect(r.target.get('fit')).toBe('piano');
+    expect(r.unplaced.has('fit')).toBe(false);
+    expect([...r.unplaced]).toEqual(['mis']);
   });
 });
