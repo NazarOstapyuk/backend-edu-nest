@@ -50,25 +50,12 @@ const child = { id: 'c1', firstName: 'Ann', lastName: 'Ant' };
 const usage = (
   id: string,
   packageId: string,
-  tariffId: string,
   groupId: string,
   date: string,
 ) => ({
   id,
+  packageId,
   createdAt: new Date(`${date}T10:00:00Z`),
-  package: {
-    id: packageId,
-    tariffId,
-    purchaseDate: day('2026-10-01'),
-    usages: [] as {
-      voidedAt: Date | null;
-      attendance: { lesson: { classGroupId: string } };
-    }[],
-    tariff: {
-      id: tariffId,
-      name: tariffId === 'tp' ? 'Фортепіано 4' : 'Майнкрафт 4',
-    },
-  },
   attendance: {
     id: `a-${id}`,
     childId: 'c1',
@@ -80,7 +67,6 @@ const usage = (
 const pkg = (
   id: string,
   tariffId: string,
-  usageIds: string[],
   over: Record<string, unknown> = {},
 ) => ({
   id,
@@ -98,9 +84,9 @@ const pkg = (
   createdAt: new Date('2026-10-01T10:00:00Z'),
   voidedAt: null,
   needsReconciliation: false,
-  renewedByAttendanceId: null,
+  renewedByAttendanceId: null as string | null,
   extensions: [],
-  usages: usageIds.map((u) => ({ id: u, voidedAt: null })),
+  usages: [] as { voidedAt: Date | null }[],
   child,
   ...over,
 });
@@ -123,14 +109,22 @@ describe('PackageTariffRepairService', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     usages = [
-      usage(U1, 'pm', 'tm', 'g-piano', '2026-10-10'),
-      usage(U2, 'pp', 'tp', 'g-piano', '2026-10-11'),
+      usage(U1, 'pm', 'g-piano', '2026-10-10'),
+      usage(U2, 'pp', 'g-piano', '2026-10-11'),
     ];
-    packages = [pkg('pm', 'tm', [U1]), pkg('pp', 'tp', [U2])];
+    packages = [pkg('pm', 'tm'), pkg('pp', 'tp')];
     mockPrisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
       fn(mockPrisma),
     );
-    mockPrisma.classGroup.findMany.mockResolvedValue(groups);
+    mockPrisma.classGroup.findMany.mockResolvedValue(
+      groups.map((g) => ({
+        ...g,
+        packageTariff: {
+          id: g.packageTariffId,
+          name: g.packageTariffId === 'tp' ? 'Фортепіано 4' : 'Майнкрафт 4',
+        },
+      })),
+    );
     mockPrisma.sessionUsage.findMany.mockImplementation(
       (args: { where: { id?: { in: string[] } }; select?: unknown }) => {
         const ids = args.where.id?.in;
@@ -173,20 +167,22 @@ describe('PackageTariffRepairService', () => {
       );
     });
 
-    it('lists only usages on a package of another group tariff', async () => {
+    it('replays the usages of a child with a mismatch and proposes moves', async () => {
       const result = await service.preview(root);
 
       expect(mockPrisma.sessionUsage.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { voidedAt: null, package: { tariffId: { not: null } } },
+          where: { voidedAt: null, packageId: { not: null } },
         }),
       );
+      expect(result.summary).toEqual({ mismatched: 1, moves: 1, unplaced: 0 });
       expect(result.items).toHaveLength(1);
       expect(result.items[0]).toMatchObject({
         usageId: U1,
         child,
         lessonDate: day('2026-10-10'),
         group: { id: 'g-piano', name: 'Фортепіано' },
+        mismatched: true,
         current: { packageId: 'pm', tariff: { name: 'Майнкрафт 4' } },
         target: {
           packageId: 'pp',
@@ -194,22 +190,33 @@ describe('PackageTariffRepairService', () => {
           remainingBefore: 3,
           remainingAfter: 2,
         },
-        reason: null,
       });
     });
 
-    it('has no target without a package of the group tariff', async () => {
-      packages = [pkg('pm', 'tm', [U1])];
+    it('reports lessons without a fitting package as deficits', async () => {
+      packages = [pkg('pm', 'tm')];
       usages = [usages[0]];
 
       const result = await service.preview(root);
 
-      expect(result.items[0]).toMatchObject({ target: null, reason: 'none' });
+      expect(result.items).toEqual([]);
+      expect(result.deficits).toEqual([
+        {
+          child,
+          direction: { id: 'd1', name: 'Додаткові заняття' },
+          group: { id: 'g-piano', name: 'Фортепіано' },
+          tariff: { id: 'tp', name: 'Фортепіано 4' },
+          count: 1,
+          dates: [day('2026-10-10')],
+          usageIds: [U1],
+        },
+      ]);
+      expect(result.summary.unplaced).toBe(1);
     });
 
     it('flags renewals triggered by a mismatched usage', async () => {
       packages.push(
-        pkg('renew', 'tp', [], {
+        pkg('renew', 'tp', {
           renewedByAttendanceId: `a-${U1}`,
           purchaseDate: day('2026-10-10'),
         }),
@@ -233,49 +240,22 @@ describe('PackageTariffRepairService', () => {
     });
 
     it('keeps usages on an old-tariff package of the same group', async () => {
-      const old = usage(U1, 'po', 't-old', 'g-piano', '2026-10-10');
-      usages = [
-        {
-          ...old,
-          package: {
-            ...old.package,
-            usages: [
-              {
-                voidedAt: null,
-                attendance: { lesson: { classGroupId: 'g-piano' } },
-              },
-            ],
-          },
-        },
-      ];
+      packages = [pkg('po', 't-old')];
+      usages = [usage(U1, 'po', 'g-piano', '2026-10-10')];
       const result = await service.preview(root);
       expect(result.items).toEqual([]);
-    });
-
-    it('flags an old-tariff package that another group used', async () => {
-      const old = usage(U1, 'po', 't-old', 'g-piano', '2026-10-10');
-      usages = [
-        {
-          ...old,
-          package: {
-            ...old.package,
-            usages: [
-              {
-                voidedAt: null,
-                attendance: { lesson: { classGroupId: 'g-mine' } },
-              },
-            ],
-          },
-        },
-      ];
-      const result = await service.preview(root);
-      expect(result.items.map((i) => i.usageId)).toEqual([U1]);
+      expect(result.deficits).toEqual([]);
     });
 
     it('returns nothing when every usage fits', async () => {
       usages = [usages[1]];
       const result = await service.preview(root);
-      expect(result).toEqual({ items: [], renewals: [] });
+      expect(result).toEqual({
+        summary: { mismatched: 0, moves: 0, unplaced: 0 },
+        items: [],
+        deficits: [],
+        renewals: [],
+      });
     });
   });
 
@@ -328,7 +308,7 @@ describe('PackageTariffRepairService', () => {
     });
 
     it('is idempotent', async () => {
-      usages[0] = usage(U1, 'pp', 'tp', 'g-piano', '2026-10-10');
+      usages[0] = usage(U1, 'pp', 'g-piano', '2026-10-10');
 
       await expect(run()).resolves.toEqual({
         moved: 0,
@@ -348,10 +328,7 @@ describe('PackageTariffRepairService', () => {
     });
 
     it('skips a usage without a target and an unknown usage', async () => {
-      packages = [
-        pkg('pm', 'tm', [U1]),
-        pkg('pp', 'tp', [U2], { sessionsTotal: 1 }),
-      ];
+      packages = [pkg('pm', 'tm'), pkg('pp', 'tp', { sessionsTotal: 1 })];
       const unknown = '33333333-3333-4333-8333-333333333333';
 
       await expect(
@@ -362,8 +339,8 @@ describe('PackageTariffRepairService', () => {
       ).resolves.toEqual({
         moved: 0,
         skipped: [
-          { usageId: unknown, reason: 'not_found' },
           { usageId: U1, reason: 'no_target' },
+          { usageId: unknown, reason: 'not_found' },
         ],
       });
       expect(mockPrisma.sessionUsage.update).not.toHaveBeenCalled();

@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call */
 import { randomUUID } from 'crypto';
 import {
+  type GroupName,
   type Harness,
   type World,
   addChild,
@@ -20,15 +21,34 @@ import {
 
 interface Item {
   usageId: string;
-  target: { packageId: string; remainingBefore: number } | null;
-  reason: string | null;
+  mismatched: boolean;
+  target: {
+    packageId: string;
+    remainingBefore: number;
+    remainingAfter: number;
+  };
   current: { packageId: string };
+}
+
+interface Deficit {
+  child: { id: string };
+  tariff: { id: string } | null;
+  count: number;
+  dates: string[];
+  usageIds: string[];
+}
+
+interface Preview {
+  summary: { mismatched: number; moves: number; unplaced: number };
+  items: Item[];
+  deficits: Deficit[];
+  renewals: { packageId: string }[];
 }
 
 const preview = async (w: World) => {
   const res = await api(w).get('/packages/tariff-mismatches');
   expect(res.status).toBe(200);
-  return res.body as { items: Item[]; renewals: { packageId: string }[] };
+  return res.body as Preview;
 };
 
 const fix = (w: World, moves: { usageId: string; packageId: string }[]) =>
@@ -38,9 +58,7 @@ const fix = (w: World, moves: { usageId: string; packageId: string }[]) =>
   });
 
 const proposed = (items: Item[]) =>
-  items
-    .filter((i) => i.target)
-    .map((i) => ({ usageId: i.usageId, packageId: i.target!.packageId }));
+  items.map((i) => ({ usageId: i.usageId, packageId: i.target.packageId }));
 
 async function messyHistory(w: World) {
   const t = (g: keyof World['groups']) => w.groups[g].tariffId;
@@ -120,6 +138,83 @@ async function messyHistory(w: World) {
   return { swap, L, M, full, L4, M8, expired, M2, overfull, P, D };
 }
 
+const GROUP_LIST: GroupName[] = [
+  'LEGO (3-6)',
+  'LEGO (1-3)',
+  'Індивідуальні заняття з фортепіано',
+  'Майнкрафт',
+  'Малювання',
+];
+
+const mulberry32 = (seed: number) => () => {
+  seed |= 0;
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+
+async function productionHistory(w: World, seed: number, kids: number) {
+  const rnd = mulberry32(seed);
+  const int = (lo: number, hi: number) =>
+    lo + Math.floor(rnd() * (hi - lo + 1));
+  for (let k = 0; k < kids; k += 1) {
+    const groups = [...GROUP_LIST].sort(() => rnd() - 0.5).slice(0, int(1, 3));
+    const child = await addChild(w, groups);
+    const pkgs: {
+      id: string;
+      tariffId: string;
+      total: number;
+      used: number;
+      buy: number;
+      exp: number;
+    }[] = [];
+    const sellOn = async (g: GroupName, dayNo: number, renewedBy?: string) => {
+      const date = new Date(Date.UTC(2026, 8, 1 + dayNo));
+      const id = await rawPackage(w, child, {
+        tariffId: w.groups[g].tariffId,
+        sessionsTotal: w.groups[g].size,
+        purchaseDate: iso(date),
+        expiresAt: iso(new Date(Date.UTC(2026, 8, 1 + dayNo + 59))),
+        renewedByAttendanceId: renewedBy,
+      });
+      pkgs.push({
+        id,
+        tariffId: w.groups[g].tariffId,
+        total: w.groups[g].size,
+        used: 0,
+        buy: dayNo,
+        exp: dayNo + 59,
+      });
+    };
+    for (const g of groups) if (rnd() < 0.85) await sellOn(g, 0);
+    const lessons: { g: GroupName; day: number }[] = [];
+    for (const g of groups) {
+      const offset = GROUP_LIST.indexOf(g);
+      for (let d = offset; d < 85; d += 7)
+        if (rnd() < 0.85) lessons.push({ g, day: d });
+    }
+    lessons.sort((a, b) => a.day - b.day);
+    for (const l of lessons) {
+      const usable = pkgs
+        .filter((p) => p.buy <= l.day && l.day <= p.exp && p.used < p.total)
+        .sort((a, b) => a.exp - b.exp || a.buy - b.buy);
+      const pick = usable[0];
+      if (!pick) {
+        if (rnd() < 0.3) await sellOn(l.g, l.day);
+        continue;
+      }
+      pick.used += 1;
+      const date = iso(new Date(Date.UTC(2026, 8, 1 + l.day)));
+      const { attendanceId } = await rawUsage(w, l.g, date, child, pick.id);
+      if (pick.used === pick.total && usable.length === 1)
+        await sellOn(l.g, l.day, attendanceId);
+    }
+  }
+}
+
 describe('tariff mismatch repair (real DB)', () => {
   let h: Harness;
   let w: World;
@@ -145,24 +240,36 @@ describe('tariff mismatch repair (real DB)', () => {
     const x = await messyHistory(w);
     const before = await remainingMap(w);
     const money = await moneySnapshot(w);
-    const { items, renewals } = await preview(w);
+    const view = await preview(w);
+    const { items, deficits, renewals } = view;
 
     const of = (pkg: string) =>
       items.filter((i) => i.current.packageId === pkg);
-    expect(of(x.M).every((i) => i.target?.packageId === x.L)).toBe(true);
-    expect(of(x.L).every((i) => i.target?.packageId === x.M)).toBe(true);
-    expect(of(x.L4).every((i) => i.target?.packageId === x.M8)).toBe(true);
-    expect(of(x.M8).every((i) => i.target?.packageId === x.L4)).toBe(true);
-    const exp = of(x.M2);
-    expect(exp).toHaveLength(1);
-    expect(exp[0].target).toBeNull();
-    expect(exp[0].reason).toBe('expired');
+    expect(of(x.M).map((i) => i.target.packageId)).toEqual([x.L, x.L, x.L]);
+    expect(of(x.L).map((i) => i.target.packageId)).toEqual([x.M, x.M]);
+    expect(of(x.L4).every((i) => i.target.packageId === x.M8)).toBe(true);
+    expect(of(x.L4)).toHaveLength(4);
+    expect(of(x.M8).every((i) => i.target.packageId === x.L4)).toBe(true);
+    expect(of(x.D).every((i) => i.target.packageId === x.P)).toBe(true);
+    expect(of(x.D)).toHaveLength(2);
+    expect(of(x.P).filter((i) => i.target.packageId === x.D)).toHaveLength(4);
+    expect(of(x.M2)).toEqual([]);
     expect(renewals).toHaveLength(1);
-    const pianoInD = of(x.D);
-    expect(pianoInD.every((i) => i.target?.packageId === x.P)).toBe(true);
-    const drawInP = of(x.P);
-    expect(drawInP.filter((i) => i.target?.packageId === x.D)).toHaveLength(4);
-    expect(drawInP.filter((i) => !i.target)).toHaveLength(1);
+    expect(
+      deficits.map((d) => ({
+        child: d.child.id,
+        count: d.count,
+        dates: d.dates,
+      })),
+    ).toEqual([
+      { child: x.expired, count: 1, dates: ['2026-09-02T00:00:00.000Z'] },
+      { child: x.overfull, count: 1, dates: ['2026-09-08T00:00:00.000Z'] },
+    ]);
+    expect(view.summary).toEqual({
+      mismatched: 21,
+      moves: items.length,
+      unplaced: 2,
+    });
 
     const moves = proposed(items);
     const res = await fix(w, moves);
@@ -176,10 +283,7 @@ describe('tariff mismatch repair (real DB)', () => {
       expect(r).toBeGreaterThanOrEqual(Math.min(0, before.get(id)!));
     const left = await misfits(w);
     expect(left.map((u) => u.id).sort()).toEqual(
-      items
-        .filter((i) => !i.target)
-        .map((i) => i.usageId)
-        .sort(),
+      deficits.flatMap((d) => d.usageIds).sort(),
     );
     expect(
       await h.prisma.auditChange.count({
@@ -187,7 +291,8 @@ describe('tariff mismatch repair (real DB)', () => {
       }),
     ).toBe(moves.length);
     const again = await preview(w);
-    expect(proposed(again.items)).toEqual([]);
+    expect(again.items).toEqual([]);
+    expect(again.summary.unplaced).toBe(2);
     const noop = await fix(w, moves);
     expect(noop.body.moved).toBe(0);
   });
@@ -198,15 +303,12 @@ describe('tariff mismatch repair (real DB)', () => {
     const legoOnM8 = items.filter((i) => i.current.packageId === x.M8);
     const money = await moneySnapshot(w);
     const res = await fix(w, [
-      {
-        usageId: legoOnM8[0].usageId,
-        packageId: legoOnM8[0].target!.packageId,
-      },
+      { usageId: legoOnM8[0].usageId, packageId: legoOnM8[0].target.packageId },
     ]);
     expect(res.status).toBe(200);
     expect(res.body.moved).toBe(0);
     expect(res.body.skipped).toEqual([
-      { usageId: legoOnM8[0].usageId, reason: 'no_target' },
+      { usageId: legoOnM8[0].usageId, reason: 'would_overfill' },
     ]);
     expect(await moneySnapshot(w)).toBe(money);
 
@@ -241,7 +343,7 @@ describe('tariff mismatch repair (real DB)', () => {
     );
     const now = await preview(w);
     const target = now.items.find((i) => i.usageId === legoOnM[0].usageId);
-    expect(target?.target?.packageId).toBe(earlier);
+    expect(target?.target.packageId).toBe(earlier);
     await fix(w, proposed(now.items));
     const fine = await fix(w, [
       { usageId: legoOnM[0].usageId, packageId: earlier },
@@ -262,5 +364,26 @@ describe('tariff mismatch repair (real DB)', () => {
       (r: { child: { id: string } }) => r.child.id === x.swap,
     );
     expect(row.packageInfo).toMatchObject({ packageId: x.L, remaining: 4 });
+  });
+
+  it('replays a production-like history written with the old rule', async () => {
+    await productionHistory(w, 20261127, 25);
+    const money = await moneySnapshot(w);
+    const before = await remainingMap(w);
+    const view = await preview(w);
+    expect(view.summary.mismatched).toBeGreaterThan(0);
+    const res = await fix(w, proposed(view.items));
+    expect(res.body.skipped).toEqual([]);
+    expect(res.body.moved).toBe(view.summary.moves);
+    expect(await moneySnapshot(w)).toBe(money);
+    for (const [id, r] of await remainingMap(w))
+      expect(r).toBeGreaterThanOrEqual(Math.min(0, before.get(id)!));
+    expect((await misfits(w)).length).toBe(view.summary.unplaced);
+    const again = await preview(w);
+    expect(again.items).toEqual([]);
+    expect(again.summary.unplaced).toBe(view.summary.unplaced);
+    console.log(
+      `production-like fixture: ${JSON.stringify(view.summary)}, deficits in ${new Set(view.deficits.map((d) => d.child.id)).size} children`,
+    );
   });
 });

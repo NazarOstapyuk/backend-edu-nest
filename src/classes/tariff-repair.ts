@@ -1,124 +1,98 @@
 import {
-  type PackageBlockReason,
+  type GroupPackageScope,
   type PackageLike,
-  packageBlock,
-  packageRemaining,
+  packageFitsGroup,
   pickPackage,
 } from './consumption';
 
-export interface RepairPackage extends PackageLike {
-  directionId: string;
+export interface ReplayPackage extends Omit<PackageLike, 'usages'> {
   tariffId: string | null;
-  usages: { id: string; voidedAt: Date | null }[];
 }
 
-export interface RepairUsage {
+export interface ReplayUsage {
   id: string;
   packageId: string;
-  directionId: string;
-  packageTariffId: string;
+  groupId: string;
   date: Date;
   createdAt: Date;
 }
 
-export interface RepairProposal {
-  targetId: string | null;
-  remainingBefore: number | null;
-  remainingAfter: number | null;
-  reason: PackageBlockReason | null;
+export interface ReplayResult {
+  target: Map<string, string>;
+  unplaced: Set<string>;
+  fitsCurrent: Map<string, boolean>;
 }
 
-const byLesson = (a: RepairUsage, b: RepairUsage) =>
+const byLesson = (a: ReplayUsage, b: ReplayUsage) =>
   a.date.getTime() - b.date.getTime() ||
   a.createdAt.getTime() - b.createdAt.getTime() ||
   a.id.localeCompare(b.id);
 
-function assign(
-  packages: RepairPackage[],
-  usages: RepairUsage[],
-  stuck: Set<string>,
-) {
-  const moving = new Set(
-    usages.filter((u) => !stuck.has(u.id)).map((u) => u.id),
-  );
-  const sim = packages.map((p) => ({
-    ...p,
-    usages: p.usages.filter((x) => !moving.has(x.id)),
-  }));
-  const targets = new Map<string, { target: RepairPackage; before: number }>();
-  const failed: RepairUsage[] = [];
-  for (const u of usages) {
-    if (!moving.has(u.id)) continue;
-    const target = pickPackage(
-      sim.filter(
-        (p) =>
-          p.directionId === u.directionId && p.tariffId === u.packageTariffId,
-      ),
-      u.date,
-    );
-    if (!target) {
-      failed.push(u);
-      continue;
-    }
-    targets.set(u.id, { target, before: packageRemaining(target) });
-    target.usages.push({ id: u.id, voidedAt: null });
-  }
-  for (const u of failed)
-    sim
-      .find((p) => p.id === u.packageId)
-      ?.usages.push({
-        id: u.id,
-        voidedAt: null,
-      });
-  return { sim, targets, failed };
-}
+type SimPackage = ReplayPackage & { usages: { voidedAt: Date | null }[] };
 
-export function planTariffMoves(
-  packages: RepairPackage[],
-  usages: RepairUsage[],
-): Map<string, RepairProposal> {
+export function replayUsages(
+  packages: ReplayPackage[],
+  usages: ReplayUsage[],
+  scopes: Map<string, GroupPackageScope>,
+): ReplayResult {
   const ordered = [...usages].sort(byLesson);
-  const floor = new Map(
-    packages.map((p) => [p.id, Math.min(0, packageRemaining(p))]),
+  const usedBy = new Map<string, string[]>();
+  for (const u of usages)
+    usedBy.set(u.packageId, [...(usedBy.get(u.packageId) ?? []), u.groupId]);
+  const fits = (p: ReplayPackage, u: ReplayUsage) => {
+    const scope = scopes.get(u.groupId);
+    return (
+      !scope || packageFitsGroup(p.tariffId, scope, usedBy.get(p.id) ?? [])
+    );
+  };
+
+  const byId = new Map(packages.map((p) => [p.id, p]));
+  const orphanFor = (p: ReplayPackage | undefined, u: ReplayUsage) => {
+    const scope = scopes.get(u.groupId);
+    return (
+      !!p?.tariffId &&
+      !!scope?.packageTariffId &&
+      p.tariffId !== scope.packageTariffId &&
+      !scope.otherTariffIds.includes(p.tariffId)
+    );
+  };
+  const pinned = new Set(
+    ordered.filter((u) => orphanFor(byId.get(u.packageId), u)).map((u) => u.id),
   );
-  const stuck = new Set<string>();
-  let round = assign(packages, ordered, stuck);
+  const kept = new Set(pinned);
+  let target = new Map<string, string>();
   for (;;) {
-    const grown = stuck.size;
-    round.failed.forEach((u) => stuck.add(u.id));
-    for (const p of round.sim) {
-      if (packageRemaining(p) >= (floor.get(p.id) ?? 0)) continue;
-      const last = [...ordered]
-        .reverse()
-        .find((u) => round.targets.get(u.id)?.target.id === p.id);
-      if (last) stuck.add(last.id);
+    const sim = new Map<string, SimPackage>(
+      packages.map((p) => [p.id, { ...p, usages: [] }]),
+    );
+    for (const u of ordered)
+      if (pinned.has(u.id))
+        sim.get(u.packageId)?.usages.push({ voidedAt: null });
+    target = new Map();
+    const fresh: string[] = [];
+    for (const u of ordered) {
+      if (pinned.has(u.id)) continue;
+      const pick = pickPackage(
+        [...sim.values()].filter((p) => fits(p, u) && !orphanFor(p, u)),
+        u.date,
+      );
+      if (!pick) {
+        fresh.push(u.id);
+        continue;
+      }
+      pick.usages.push({ voidedAt: null });
+      target.set(u.id, pick.id);
     }
-    if (stuck.size === grown) break;
-    round = assign(packages, ordered, stuck);
+    if (fresh.length === 0) break;
+    fresh.forEach((id) => pinned.add(id));
   }
 
-  const plan = new Map<string, RepairProposal>();
+  const fitsCurrent = new Map<string, boolean>();
   for (const u of ordered) {
-    const moved = round.targets.get(u.id);
-    if (moved) {
-      plan.set(u.id, {
-        targetId: moved.target.id,
-        remainingBefore: moved.before,
-        remainingAfter: moved.before - 1,
-        reason: null,
-      });
-      continue;
-    }
-    const own = round.sim.filter(
-      (p) =>
-        p.directionId === u.directionId && p.tariffId === u.packageTariffId,
-    );
-    plan.set(u.id, {
-      targetId: null,
-      remainingBefore: null,
-      remainingAfter: null,
-      reason: packageBlock(own, u.date)?.reason ?? 'used_up',
-    });
+    if (pinned.has(u.id)) target.set(u.id, u.packageId);
+    const current = byId.get(u.packageId);
+    fitsCurrent.set(u.id, !!current && fits(current, u));
   }
-  return plan;
+  kept.forEach((id) => pinned.delete(id));
+  return { target, unplaced: pinned, fitsCurrent };
 }
