@@ -62,6 +62,7 @@ const mockPrisma = {
   noteAnswer: { count: jest.fn() },
   staffTask: { count: jest.fn() },
   staffTaskAssignee: { count: jest.fn() },
+  child: { count: jest.fn() },
   salaryTerms: { count: jest.fn() },
   payrollSheet: { count: jest.fn() },
   payrollAdjustment: { count: jest.fn() },
@@ -1175,6 +1176,7 @@ describe('UsersService', () => {
       mockPrisma.noteAnswer.count.mockResolvedValue(0);
       mockPrisma.staffTask.count.mockResolvedValue(0);
       mockPrisma.staffTaskAssignee.count.mockResolvedValue(0);
+      mockPrisma.child.count.mockResolvedValue(0);
       mockPrisma.salaryTerms.count.mockResolvedValue(0);
       mockPrisma.payrollSheet.count.mockResolvedValue(0);
       mockPrisma.payrollAdjustment.count.mockResolvedValue(0);
@@ -1368,6 +1370,18 @@ describe('UsersService', () => {
       );
       expect(mockPrisma.staffTask.count).toHaveBeenCalledWith({
         where: { OR: [{ createdById: 'u1' }, { cancelledById: 'u1' }] },
+      });
+      expect(mockPrisma.user.delete).not.toHaveBeenCalled();
+    });
+
+    it('throws BadRequestException when user archived a child', async () => {
+      mockPrisma.child.count.mockResolvedValue(1);
+
+      await expect(service.delete('u1', rootActor)).rejects.toThrow(
+        'Cannot delete: user has financial records, deactivate instead',
+      );
+      expect(mockPrisma.child.count).toHaveBeenCalledWith({
+        where: { archivedById: 'u1' },
       });
       expect(mockPrisma.user.delete).not.toHaveBeenCalled();
     });

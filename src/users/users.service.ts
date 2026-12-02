@@ -458,6 +458,7 @@ export class UsersService {
         where: { OR: [{ createdById: id }, { cancelledById: id }] },
       }),
       this.prisma.staffTaskAssignee.count({ where: { userId: id } }),
+      this.prisma.child.count({ where: { archivedById: id } }),
     ]);
     if (counts.some((count) => count > 0)) {
       throw new BadRequestException(

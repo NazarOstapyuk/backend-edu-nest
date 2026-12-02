@@ -200,6 +200,9 @@ describe('LessonsService.mark', () => {
         TODAY,
       ),
     ).rejects.toThrow('Child is archived');
+    expect(mockPrisma.$queryRaw.mock.invocationCallOrder[1]).toBeLessThan(
+      mockPrisma.child.count.mock.invocationCallOrder[0],
+    );
     expect(mockPrisma.lessonAttendance.create).not.toHaveBeenCalled();
   });
 
@@ -266,14 +269,14 @@ describe('LessonsService.mark', () => {
     expect(mockPrisma.sessionUsage.create).toHaveBeenCalledWith({
       data: { attendanceId: 'a-new', packageId: 'p1' },
     });
-    expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(3);
+    expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(4);
     expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       mockPrisma.lessonAttendance.findMany.mock.invocationCallOrder[0],
     );
-    expect(mockPrisma.$queryRaw.mock.invocationCallOrder[1]).toBeLessThan(
+    expect(mockPrisma.$queryRaw.mock.invocationCallOrder[2]).toBeLessThan(
       mockPrisma.lessonAttendance.create.mock.invocationCallOrder[0],
     );
-    expect(mockPrisma.$queryRaw.mock.invocationCallOrder[2]).toBeLessThan(
+    expect(mockPrisma.$queryRaw.mock.invocationCallOrder[3]).toBeLessThan(
       mockPrisma.package.findMany.mock.invocationCallOrder[0],
     );
   });
@@ -296,11 +299,17 @@ describe('LessonsService.mark', () => {
       TODAY,
     );
 
-    const call = mockPrisma.$queryRaw.mock.calls[1] as [string[], ...unknown[]];
+    const share = mockPrisma.$queryRaw.mock.calls[1] as [
+      string[],
+      ...unknown[],
+    ];
+    expect(share[0].join('?')).toContain('FROM "Child" WHERE id IN (');
+    expect(share[0].join('?')).toContain('ORDER BY id FOR SHARE');
+    const call = mockPrisma.$queryRaw.mock.calls[2] as [string[], ...unknown[]];
     expect(call[0].join('?')).toContain('"childId" IN (');
     expect(call[0].join('?')).toContain('ORDER BY id FOR UPDATE');
     expect(call[2]).toBe('d1');
-    expect(mockPrisma.$queryRaw.mock.invocationCallOrder[1]).toBeLessThan(
+    expect(mockPrisma.$queryRaw.mock.invocationCallOrder[2]).toBeLessThan(
       mockPrisma.lessonAttendance.create.mock.invocationCallOrder[0],
     );
   });

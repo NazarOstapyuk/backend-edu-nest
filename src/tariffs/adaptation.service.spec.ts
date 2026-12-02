@@ -128,6 +128,9 @@ describe('AdaptationService', () => {
     await expect(
       service.create('child-1', dto, 'u1', fullAdmin),
     ).rejects.toThrow('Child is archived');
+    expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      mockPrisma.child.count.mock.invocationCallOrder[0],
+    );
     expect(mockPrisma.adaptationVisit.create).not.toHaveBeenCalled();
   });
 

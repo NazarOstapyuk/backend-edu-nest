@@ -224,18 +224,23 @@ export class EnrollmentsService {
         'Enrollment overlaps an existing enrollment on this tariff',
       );
     }
-    const updated = await this.prisma.enrollment.update({
-      where: { id },
-      data: { endDate },
-    });
-    await this.audit.recordChange(this.prisma, {
-      actorId: user.id,
-      entityType: 'enrollments',
-      entityId: id,
-      action: AuditAction.update,
-      before: enrollmentAudit(enrollment),
-      after: enrollmentAudit(updated),
-      fields: ENROLLMENT_FIELDS,
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Child" WHERE id = ${enrollment.childId} FOR UPDATE`;
+      if (endDate.getTime() > kyivToday().getTime())
+        await assertNotArchived(tx, enrollment.childId);
+      const updated = await tx.enrollment.update({
+        where: { id },
+        data: { endDate },
+      });
+      await this.audit.recordChange(tx, {
+        actorId: user.id,
+        entityType: 'enrollments',
+        entityId: id,
+        action: AuditAction.update,
+        before: enrollmentAudit(enrollment),
+        after: enrollmentAudit(updated),
+        fields: ENROLLMENT_FIELDS,
+      });
     });
     return this.loadForChild(enrollment.childId);
   }

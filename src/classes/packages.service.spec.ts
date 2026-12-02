@@ -180,6 +180,9 @@ describe('PackagesService', () => {
       await expect(service.purchase('child-1', dto, actor)).rejects.toThrow(
         'Child is archived',
       );
+      expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockPrisma.child.count.mock.invocationCallOrder[0],
+      );
       expect(mockPrisma.package.create).not.toHaveBeenCalled();
     });
 

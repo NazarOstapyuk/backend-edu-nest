@@ -284,9 +284,13 @@ export class ChildrenService {
         });
       }
       const now = new Date();
+      await tx.classGroupMember.deleteMany({
+        where: { childId: id, startDate: { gt: today } },
+      });
       await tx.classGroupMember.updateMany({
         where: {
           childId: id,
+          startDate: { lte: today },
           OR: [{ endDate: null }, { endDate: { gt: today } }],
         },
         data: { endDate: today },

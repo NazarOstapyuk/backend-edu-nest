@@ -280,6 +280,7 @@ export class LessonsService {
         { id: string }[]
       >`SELECT id FROM "Lesson" WHERE "classGroupId" = ${groupId} AND "date" = ${date}::date FOR UPDATE`;
       const lesson = { id: locked[0].id };
+      await tx.$queryRaw`SELECT id FROM "Child" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR SHARE`;
       await assertNotArchived(tx, ids);
       await tx.$queryRaw`SELECT id FROM "Package" WHERE "childId" IN (${Prisma.join(ids)}) AND "directionId" = ${group.directionId} ORDER BY id FOR UPDATE`;
       const active = await tx.lessonAttendance.findMany({

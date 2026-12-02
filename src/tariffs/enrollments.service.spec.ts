@@ -389,6 +389,37 @@ describe('EnrollmentsService', () => {
     });
   });
 
+  it('locks the child before ending', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue(loaded());
+
+    await service.end('e1', { endDate: '2026-12-31' }, fullAdmin);
+
+    expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses moving the end date into the future for an archived child', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue(loaded());
+    mockPrisma.child.count.mockResolvedValue(1);
+
+    await expect(
+      service.end('e1', { endDate: '2099-01-01' }, fullAdmin),
+    ).rejects.toThrow('Child is archived');
+    expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.enrollment.update).not.toHaveBeenCalled();
+  });
+
+  it('allows shortening the end date of an archived child', async () => {
+    mockPrisma.enrollment.findUnique.mockResolvedValue(loaded());
+    mockPrisma.child.count.mockResolvedValue(1);
+
+    await service.end('e1', { endDate: '2026-10-20' }, fullAdmin);
+
+    expect(mockPrisma.enrollment.update).toHaveBeenCalledWith({
+      where: { id: 'e1' },
+      data: { endDate: day('2026-10-20') },
+    });
+  });
+
   it('rejects ending into a later enrollment on the same tariff', async () => {
     mockPrisma.enrollment.findUnique.mockResolvedValue(loaded());
     mockPrisma.enrollment.findMany.mockResolvedValueOnce([

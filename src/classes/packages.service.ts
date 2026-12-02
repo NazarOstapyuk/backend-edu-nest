@@ -168,6 +168,7 @@ export class PackagesService {
 
     const packageId = randomUUID();
     await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Child" WHERE id = ${childId} FOR SHARE`;
       await assertNotArchived(tx, childId);
       const { price, discount } = await packagePrice(
         tx,

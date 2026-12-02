@@ -32,7 +32,11 @@ const mockPrisma = {
   payment: { count: jest.fn() },
   enrollment: { count: jest.fn(), findFirst: jest.fn(), findMany: jest.fn() },
   adaptationVisit: { count: jest.fn() },
-  classGroupMember: { count: jest.fn(), updateMany: jest.fn() },
+  classGroupMember: {
+    count: jest.fn(),
+    updateMany: jest.fn(),
+    deleteMany: jest.fn(),
+  },
   lessonAttendance: { count: jest.fn() },
   package: { count: jest.fn() },
   packageDiscount: { count: jest.fn().mockResolvedValue(0) },
@@ -807,9 +811,13 @@ describe('ChildrenService', () => {
       )[0].join('?');
       expect(lock).toContain('"Child"');
       expect(lock).toContain('FOR UPDATE');
+      expect(mockPrisma.classGroupMember.deleteMany).toHaveBeenCalledWith({
+        where: { childId: 'c1', startDate: { gt: anyDate } },
+      });
       expect(mockPrisma.classGroupMember.updateMany).toHaveBeenCalledWith({
         where: {
           childId: 'c1',
+          startDate: { lte: anyDate },
           OR: [{ endDate: null }, { endDate: { gt: anyDate } }],
         },
         data: { endDate: anyDate },

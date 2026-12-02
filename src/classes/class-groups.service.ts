@@ -161,7 +161,6 @@ export class ClassGroupsService {
       where: { id: dto.childId },
     });
     if (!child) throw new NotFoundException('Child not found');
-    await assertNotArchived(this.prisma, dto.childId);
     const startDate = toDay(dto.startDate);
     const existing = await this.prisma.classGroupMember.findMany({
       where: { classGroupId: groupId, childId: dto.childId },
@@ -171,13 +170,17 @@ export class ClassGroupsService {
     ) {
       throw new BadRequestException('Child is already a member of this group');
     }
-    await this.prisma.classGroupMember.create({
-      data: {
-        classGroupId: groupId,
-        childId: dto.childId,
-        startDate,
-        createdById: userId,
-      },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Child" WHERE id = ${dto.childId} FOR SHARE`;
+      await assertNotArchived(tx, dto.childId);
+      await tx.classGroupMember.create({
+        data: {
+          classGroupId: groupId,
+          childId: dto.childId,
+          startDate,
+          createdById: userId,
+        },
+      });
     });
     return toGroupDetail(await this.load(groupId), kyivToday());
   }

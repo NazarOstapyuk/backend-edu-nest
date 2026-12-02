@@ -112,6 +112,7 @@ export class AdaptationService {
 
     const visitId = randomUUID();
     await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Child" WHERE id = ${childId} FOR SHARE`;
       await assertNotArchived(tx, childId);
       const charge = await tx.charge.create({
         data: {

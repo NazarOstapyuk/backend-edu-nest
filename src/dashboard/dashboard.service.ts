@@ -260,7 +260,7 @@ export class DashboardService {
 
   private async debts(childScope: Prisma.ChildWhereInput, today: Date) {
     const children = await this.prisma.child.findMany({
-      where: { AND: [childScope, { archivedAt: null }] },
+      where: childScope,
       select: {
         charges: { where: { voidedAt: null }, include: { allocations: true } },
         payments: { where: { voidedAt: null }, include: { allocations: true } },

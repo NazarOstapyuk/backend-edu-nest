@@ -233,7 +233,7 @@ describe('DashboardService', () => {
     });
     expect(prisma.child.findMany).toHaveBeenCalledWith(
       containing({
-        where: { AND: [kindergarten, { archivedAt: null }] },
+        where: kindergarten,
       }),
     );
     expect(prisma.mealOrder.findMany).toHaveBeenCalledWith(
@@ -392,6 +392,10 @@ describe('DashboardService', () => {
       makeUser({ permissions: { finance: 'view' } }),
     );
     expect(result.debts).toEqual({ children: 1, amount: '100.00' });
+    const debtCall = prisma.child.findMany.mock.calls.find(
+      ([args]: [{ select?: { charges?: unknown } }]) => args.select?.charges,
+    ) as [{ where: unknown }];
+    expect(JSON.stringify(debtCall[0].where)).not.toContain('archivedAt');
   });
 
   it('lists teachers without an approved sheet for the previous month', async () => {

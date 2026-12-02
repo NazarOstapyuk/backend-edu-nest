@@ -29,6 +29,7 @@ const mockPrisma = {
   lesson: { count: jest.fn() },
   salaryRate: { count: jest.fn() },
   $transaction: jest.fn(),
+  $queryRaw: jest.fn(),
 };
 
 const detail = (over: Record<string, unknown> = {}) => ({
@@ -59,8 +60,10 @@ describe('ClassGroupsService', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     mockPrisma.child.count.mockResolvedValue(0);
-    mockPrisma.$transaction.mockImplementation((ops: unknown[]) =>
-      Promise.all(ops),
+    mockPrisma.$transaction.mockImplementation((arg: unknown) =>
+      typeof arg === 'function'
+        ? (arg as (tx: unknown) => unknown)(mockPrisma)
+        : Promise.all(arg as unknown[]),
     );
     mockPrisma.direction.findUnique.mockResolvedValue({ id: 'd1' });
     mockPrisma.classGroup.findFirst.mockResolvedValue(null);
@@ -249,6 +252,7 @@ describe('ClassGroupsService', () => {
     it('rejects an archived child', async () => {
       mockPrisma.child.findUnique.mockResolvedValue({ id: 'c1' });
       mockPrisma.child.count.mockResolvedValue(1);
+      mockPrisma.classGroupMember.findMany.mockResolvedValue([]);
 
       await expect(
         service.addMember(
@@ -257,6 +261,9 @@ describe('ClassGroupsService', () => {
           'u1',
         ),
       ).rejects.toThrow('Child is archived');
+      expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockPrisma.child.count.mock.invocationCallOrder[0],
+      );
       expect(mockPrisma.classGroupMember.create).not.toHaveBeenCalled();
     });
 
