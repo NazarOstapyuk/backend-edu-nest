@@ -309,7 +309,10 @@ describe('LessonsService', () => {
     await service.view('g1', '2026-10-14', 1, 'sg1', teacher, TODAY);
     expect(
       firstArg<{ where: object }>(mockPrisma.subgroupMember.findMany).where,
-    ).toEqual({ subgroupId: 'sg1', child: { groupId: 'g1' } });
+    ).toEqual({
+      subgroupId: 'sg1',
+      child: { groupId: 'g1', archivedAt: null },
+    });
     expect(mockRegister.childDays).toHaveBeenCalledWith(
       ['c2'],
       day('2026-10-14'),

@@ -125,6 +125,14 @@ describe('RegisterService', () => {
     mockPrisma.$queryRaw.mockResolvedValue([]);
   });
 
+  it('lists only non-archived children in the roster', async () => {
+    await service.day('g1', '2026-10-14', admin, TODAY);
+    const args = mockPrisma.child.findMany.mock.calls[0] as [
+      { where: { archivedAt: null } },
+    ];
+    expect(args[0].where.archivedAt).toBeNull();
+  });
+
   describe('access', () => {
     it('rejects a teacher of another group', async () => {
       mockPrisma.group.findUnique.mockResolvedValue({

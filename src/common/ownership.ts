@@ -7,7 +7,11 @@ export async function assertOwnChild(
   childId: string,
 ): Promise<void> {
   const child = await prisma.child.findFirst({
-    where: { id: childId, parents: { some: { id: parentId } } },
+    where: {
+      id: childId,
+      archivedAt: null,
+      parents: { some: { id: parentId } },
+    },
     select: { id: true },
   });
   if (!child) throw new NotFoundException('Child not found');

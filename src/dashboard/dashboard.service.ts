@@ -190,6 +190,7 @@ export class DashboardService {
         kind: true,
         institutionId: true,
         children: {
+          where: { archivedAt: null },
           select: {
             dailyAttendances: {
               where: { date: today, voidedAt: null },
@@ -237,8 +238,14 @@ export class DashboardService {
   private async meals(user: AuthenticatedUser, today: Date) {
     const scoped = childScopeWhere(scopeIds(user));
     const child: Prisma.ChildWhereInput = can(user, PermissionArea.meals)
-      ? scoped
-      : { AND: [scoped, { group: { teachers: { some: { id: user.id } } } }] };
+      ? { AND: [scoped, { archivedAt: null }] }
+      : {
+          AND: [
+            scoped,
+            { archivedAt: null },
+            { group: { teachers: { some: { id: user.id } } } },
+          ],
+        };
     const orders = await this.prisma.mealOrder.findMany({
       where: { date: today, cancelledAt: null, child },
       select: { child: { select: { group: { select: { name: true } } } } },
@@ -250,7 +257,7 @@ export class DashboardService {
 
   private async debts(childScope: Prisma.ChildWhereInput, today: Date) {
     const children = await this.prisma.child.findMany({
-      where: childScope,
+      where: { AND: [childScope, { archivedAt: null }] },
       select: {
         charges: { where: { voidedAt: null }, include: { allocations: true } },
         payments: { where: { voidedAt: null }, include: { allocations: true } },

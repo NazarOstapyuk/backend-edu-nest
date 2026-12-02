@@ -73,6 +73,7 @@ describe('SubgroupsService', () => {
     expect(firstArg<{ where: object }>(mockPrisma.child.count).where).toEqual({
       id: { in: ['c1'] },
       groupId: 'g1',
+      archivedAt: null,
     });
   });
 

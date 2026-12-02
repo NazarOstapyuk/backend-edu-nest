@@ -408,7 +408,7 @@ describe('DailyNotesService', () => {
     it('lists only current members', async () => {
       await service.day('g1', '2026-11-03', manager, NOW);
       expect(mockPrisma.child.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { groupId: 'g1' } }),
+        expect.objectContaining({ where: { groupId: 'g1', archivedAt: null } }),
       );
     });
 
@@ -909,7 +909,7 @@ describe('DailyNotesService', () => {
         service.parentNotes('p1', 'c1', undefined, undefined, NOW),
       ).rejects.toThrow(new NotFoundException('Child not found'));
       expect(mockPrisma.child.findFirst).toHaveBeenCalledWith({
-        where: { id: 'c1', parents: { some: { id: 'p1' } } },
+        where: { id: 'c1', archivedAt: null, parents: { some: { id: 'p1' } } },
         select: { id: true },
       });
     });

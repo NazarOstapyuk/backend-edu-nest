@@ -127,6 +127,7 @@ export class RegisterService {
   private childrenOf(groupId: string, from: Date, to: Date) {
     return this.prisma.child.findMany({
       where: {
+        archivedAt: null,
         OR: [
           { groupId },
           {

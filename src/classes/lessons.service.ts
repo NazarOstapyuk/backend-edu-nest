@@ -100,7 +100,7 @@ export class LessonsService {
       },
     });
     const members = await this.prisma.classGroupMember.findMany({
-      where: memberOnDate(groupId, date),
+      where: { ...memberOnDate(groupId, date), child: { archivedAt: null } },
       include: { child: personSelect },
     });
 
@@ -114,7 +114,7 @@ export class LessonsService {
     if (extra.length)
       (
         await this.prisma.child.findMany({
-          where: { id: { in: extra } },
+          where: { id: { in: extra }, archivedAt: null },
           select: { id: true, firstName: true, lastName: true },
         })
       ).forEach((c) => children.set(c.id, c));

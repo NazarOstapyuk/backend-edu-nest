@@ -72,6 +72,7 @@ describe('ParentCabinetService', () => {
     expect(
       firstArg<{ where: unknown }>(mockPrisma.child.findMany).where,
     ).toEqual({
+      archivedAt: null,
       parents: { some: { id: 'parent-1' } },
     });
     expect(family.totals).toEqual({
@@ -153,6 +154,7 @@ describe('ParentCabinetService', () => {
       firstArg<{ where: unknown }>(mockPrisma.child.findFirst).where,
     ).toEqual({
       id: 'foreign',
+      archivedAt: null,
       parents: { some: { id: 'parent-1' } },
     });
   });
@@ -167,6 +169,7 @@ describe('ParentCabinetService', () => {
       firstArg<{ where: unknown }>(mockPrisma.child.findFirst).where,
     ).toEqual({
       id: 'foreign',
+      archivedAt: null,
       parents: { some: { id: 'parent-1' } },
     });
   });

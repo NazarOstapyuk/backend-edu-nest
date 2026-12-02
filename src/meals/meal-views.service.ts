@@ -85,7 +85,7 @@ export class MealViewsService {
     const rows = await this.prisma.mealOrder.findMany({
       where: {
         date,
-        child: groupFilter,
+        child: { archivedAt: null, ...groupFilter },
       },
       select: adminSelect,
       orderBy: [{ child: { lastName: 'asc' } }, { createdAt: 'asc' }],
@@ -124,7 +124,11 @@ export class MealViewsService {
       throw new NotFoundException('Group not found');
     assertGroupAccess(group, user, PermissionArea.meals);
     const rows = await this.prisma.mealOrder.findMany({
-      where: { date: today, cancelledAt: null, child: { groupId } },
+      where: {
+        date: today,
+        cancelledAt: null,
+        child: { groupId, archivedAt: null },
+      },
       select: { ...orderSelect, child: person },
       orderBy: { child: { lastName: 'asc' } },
     });

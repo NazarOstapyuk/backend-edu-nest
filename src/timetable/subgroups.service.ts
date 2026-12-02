@@ -51,7 +51,7 @@ export class SubgroupsService {
     const unique = [...new Set(childIds)];
     if (!unique.length) return unique;
     const count = await this.prisma.child.count({
-      where: { id: { in: unique }, groupId },
+      where: { id: { in: unique }, groupId, archivedAt: null },
     });
     if (count !== unique.length)
       throw new BadRequestException('Child is not in this class');

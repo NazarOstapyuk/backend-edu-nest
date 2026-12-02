@@ -115,13 +115,16 @@ export class LessonsService {
     const base = slot.subgroupId
       ? (
           await this.prisma.subgroupMember.findMany({
-            where: { subgroupId: slot.subgroupId, child: { groupId } },
+            where: {
+              subgroupId: slot.subgroupId,
+              child: { groupId, archivedAt: null },
+            },
             select: { childId: true },
           })
         ).map((m) => m.childId)
       : (
           await this.prisma.child.findMany({
-            where: { groupId },
+            where: { groupId, archivedAt: null },
             select: { id: true },
           })
         ).map((c) => c.id);

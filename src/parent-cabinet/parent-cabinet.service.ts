@@ -76,7 +76,7 @@ export class ParentCabinetService {
 
   async family(parentId: string, today: Date = kyivToday()) {
     const children = await this.prisma.child.findMany({
-      where: { parents: { some: { id: parentId } } },
+      where: { archivedAt: null, parents: { some: { id: parentId } } },
       select: {
         id: true,
         firstName: true,

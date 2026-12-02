@@ -105,6 +105,7 @@ describe('MealViewsService', () => {
       ).toEqual({
         date: day('2026-10-14'),
         child: {
+          archivedAt: null,
           group: { id: 'g1', institutionId: { in: ['inst-k'] } },
         },
       });
@@ -121,6 +122,7 @@ describe('MealViewsService', () => {
       ).toEqual({
         date: day('2026-10-14'),
         child: {
+          archivedAt: null,
           group: {
             kind: GroupKind.school_class,
             institutionId: { in: ['inst-k'] },
@@ -139,7 +141,10 @@ describe('MealViewsService', () => {
         firstArg<{ where: object }>(mockPrisma.mealOrder.findMany).where,
       ).toEqual({
         date: day('2026-10-14'),
-        child: { group: { institutionId: { in: ['inst-k'] } } },
+        child: {
+          archivedAt: null,
+          group: { institutionId: { in: ['inst-k'] } },
+        },
       });
     });
 
@@ -153,7 +158,7 @@ describe('MealViewsService', () => {
         firstArg<{ where: object }>(mockPrisma.mealOrder.findMany).where,
       ).toEqual({
         date: day('2026-10-14'),
-        child: { group: { institutionId: { in: [] } } },
+        child: { archivedAt: null, group: { institutionId: { in: [] } } },
       });
     });
 
@@ -205,7 +210,10 @@ describe('MealViewsService', () => {
         firstArg<{ where: object }>(mockPrisma.mealOrder.findMany).where,
       ).toEqual({
         date: day('2026-10-14'),
-        child: { group: { kind: GroupKind.kindergarten, id: 'g1' } },
+        child: {
+          archivedAt: null,
+          group: { kind: GroupKind.kindergarten, id: 'g1' },
+        },
       });
     });
 
@@ -259,7 +267,7 @@ describe('MealViewsService', () => {
       ).toEqual({
         date: day('2026-10-14'),
         cancelledAt: null,
-        child: { groupId: 'g1' },
+        child: { groupId: 'g1', archivedAt: null },
       });
       expect(result.date).toBe('2026-10-14');
       expect(result.orders[0]).toEqual({

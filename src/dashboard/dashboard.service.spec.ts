@@ -178,7 +178,11 @@ describe('DashboardService', () => {
           date: new Date('2026-10-16T00:00:00.000Z'),
           cancelledAt: null,
           child: {
-            AND: [{}, { group: { teachers: { some: { id: 'u1' } } } }],
+            AND: [
+              {},
+              { archivedAt: null },
+              { group: { teachers: { some: { id: 'u1' } } } },
+            ],
           },
         },
       }),
@@ -201,7 +205,7 @@ describe('DashboardService', () => {
     );
     expect(prisma.mealOrder.findMany).toHaveBeenCalledWith(
       containing({
-        where: containing({ child: {} }),
+        where: containing({ child: { AND: [{}, { archivedAt: null }] } }),
       }),
     );
   });
@@ -225,11 +229,15 @@ describe('DashboardService', () => {
       where: { status: NoticeStatus.pending, child: kindergarten },
     });
     expect(prisma.child.findMany).toHaveBeenCalledWith(
-      containing({ where: kindergarten }),
+      containing({
+        where: { AND: [kindergarten, { archivedAt: null }] },
+      }),
     );
     expect(prisma.mealOrder.findMany).toHaveBeenCalledWith(
       containing({
-        where: containing({ child: kindergarten }),
+        where: containing({
+          child: { AND: [kindergarten, { archivedAt: null }] },
+        }),
       }),
     );
     expect(prisma.payment.findMany).toHaveBeenCalledWith(
@@ -248,6 +256,7 @@ describe('DashboardService', () => {
       containing({
         select: containing({
           children: {
+            where: { archivedAt: null },
             select: {
               dailyAttendances: containing({
                 where: {
@@ -292,6 +301,7 @@ describe('DashboardService', () => {
           child: {
             AND: [
               kindergarten,
+              { archivedAt: null },
               { group: { teachers: { some: { id: 'u1' } } } },
             ],
           },

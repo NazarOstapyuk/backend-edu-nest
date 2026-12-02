@@ -214,7 +214,7 @@ export class DailyNotesService {
       this.register.getEditDays(),
       this.activeSets(groupId),
       this.prisma.child.findMany({
-        where: { groupId },
+        where: { groupId, archivedAt: null },
         select: { ...childSelect, ...presenceSelect(date) },
         orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
       }),
@@ -463,7 +463,10 @@ export class DailyNotesService {
             },
           },
         },
-        children: { select: { id: true, ...presenceSelect(today) } },
+        children: {
+          where: { archivedAt: null },
+          select: { id: true, ...presenceSelect(today) },
+        },
       },
       orderBy: { name: 'asc' },
     });

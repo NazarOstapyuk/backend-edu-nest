@@ -1110,7 +1110,7 @@ describe('LessonsService.getRoster', () => {
     const roster = await service.getRoster('g1', '2026-10-11', admin, ['c9']);
 
     expect(mockPrisma.child.findMany).toHaveBeenCalledWith({
-      where: { id: { in: ['c9'] } },
+      where: { id: { in: ['c9'] }, archivedAt: null },
       select: { id: true, firstName: true, lastName: true },
     });
     expect(roster.rows).toHaveLength(1);
