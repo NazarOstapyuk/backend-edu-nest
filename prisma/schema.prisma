@@ -69,6 +69,7 @@ model User {
   children                 Child[]                @relation("ChildParents")
   chargesCreated           Charge[]               @relation("ChargeCreatedBy")
   chargesVoided            Charge[]               @relation("ChargeVoidedBy")
+  childrenArchived         Child[]                @relation("ChildArchivedBy")
   paymentsCreated          Payment[]              @relation("PaymentCreatedBy")
   paymentsVoided           Payment[]              @relation("PaymentVoidedBy")
   allocationsCreated       Allocation[]           @relation("AllocationCreatedBy")
@@ -205,8 +206,15 @@ model Child {
   paymentRequests     PaymentRequest[]
   noteAnswers         NoteAnswer[]
 
+  archivedAt    DateTime?
+  archivedById  String?
+  archivedBy    User?     @relation("ChildArchivedBy", fields: [archivedById], references: [id], onDelete: Restrict)
+  archiveReason String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([archivedAt])
 }
 
 model SubscriptionType {
