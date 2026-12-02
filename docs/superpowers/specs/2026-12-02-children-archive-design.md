@@ -31,10 +31,12 @@ The word «Вибула» was rejected by the user as odd; the UI uses «Пер�
 
 ## Rules (decided)
 
-- **Block on open money (user picked option 1).** `POST /children/:id/archive` is refused with 400 while:
-  - the child's balance has debt (any non-voided charge with an unpaid open amount, via `finance-calc.ts`) → `Child has a debt`;
-  - an active enrollment exists (`endDate` null or after Kyiv today) → existing `Child has an active enrollment`;
-  - an active meal order exists for today or later → existing `Child has meal orders`.
+- **Block on open money (user picked option 1), and always tell the admin why (user requirement).** Blockers, all collected at once (never only the first):
+  - `debt`: the child owes money (non-voided charges with an open amount, via `finance-calc.ts`) → `{ type: 'debt', amount }` (total debt, money string);
+  - `enrollment`: each enrollment with `endDate` null or after Kyiv today → `{ type: 'enrollment', enrollmentId, tariff {id, name}, startDate, endDate|null }`;
+  - `meal_orders`: active meal orders dated Kyiv today or later → `{ type: 'meal_orders', dates: ['YYYY-MM-DD', …] }`.
+- `GET /children/:id/archive-check` (`children: edit`) → `{ canArchive: boolean, blockers: [...] }`. The CRM calls it when the archive dialog opens and lists each blocker in plain Ukrainian with what to do and a link to the place to fix it (finance tab, tariff, meals), e.g. «Борг 1 250,00 грн — прийміть оплату або анулюйте нарахування», «Тариф “Садок повний день” з 01.09.2026 без дати завершення — поставте дату завершення», «Замовлені обіди: 03.12, 04.12 — скасуйте замовлення». The confirm button is disabled while blockers exist.
+- `POST /children/:id/archive` re-checks the same rules under the lock and, when blocked, answers 400 `{ message: 'Child cannot be archived', blockers: [...] }` (same shape), so the dialog shows the reasons even if something changed after the check.
 - Archiving (one transaction, child row locked `FOR UPDATE`): sets `archivedAt = now`, `archivedById`, `archiveReason` (optional, trimmed ≤ 500); sets `endDate = Kyiv today` on class-group memberships without an end or ending later; revokes active bot links (`revokedAt`, `revokedById`). Already archived → 400 `Child is archived`.
 - `POST /children/:id/restore`: clears the three fields; memberships and bot links are not restored. Not archived → 400 `Child is not archived`.
 - Writes refused for an archived child with 400 `Child is archived`: new enrollment, adaptation visit, package purchase, class-group member add, meal order (staff and parent), daily attendance / lesson / daily note marks, absence notice, online payment request. Finance writes (manual payments, voids, allocations, change method) stay allowed so a refund or correction is possible. Editing the card (`PATCH /children/:id`) stays allowed.
