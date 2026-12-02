@@ -17,7 +17,7 @@ const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
 const d = (value: string) => new Prisma.Decimal(value);
 
 const mockPrisma = {
-  child: { findUnique: jest.fn(), findFirst: jest.fn() },
+  child: { findUnique: jest.fn(), findFirst: jest.fn(), count: jest.fn() },
   tariff: { findUnique: jest.fn() },
   enrollment: {
     findMany: jest.fn(),
@@ -91,6 +91,7 @@ describe('EnrollmentsService', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockPrisma.child.count.mockResolvedValue(0);
     mockPrisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
       fn(mockPrisma),
     );
@@ -151,6 +152,16 @@ describe('EnrollmentsService', () => {
           createdById: 'u1',
         },
       });
+    });
+
+    it('rejects an archived child', async () => {
+      mockPrisma.tariff.findUnique.mockResolvedValue(tariff());
+      mockPrisma.child.count.mockResolvedValue(1);
+
+      await expect(
+        service.create('child-1', dto, 'u1', fullAdmin),
+      ).rejects.toThrow('Child is archived');
+      expect(mockPrisma.enrollment.create).not.toHaveBeenCalled();
     });
 
     const tariffRejections: [Record<string, unknown>, string][] = [

@@ -226,7 +226,10 @@ describe('DashboardService', () => {
       containing({ where: { institutionId: { in: ['inst-k'] } } }),
     );
     expect(prisma.absenceNotice.count).toHaveBeenCalledWith({
-      where: { status: NoticeStatus.pending, child: kindergarten },
+      where: {
+        status: NoticeStatus.pending,
+        child: { AND: [kindergarten, { archivedAt: null }] },
+      },
     });
     expect(prisma.child.findMany).toHaveBeenCalledWith(
       containing({

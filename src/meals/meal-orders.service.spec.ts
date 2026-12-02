@@ -58,7 +58,7 @@ const child = (over: Record<string, unknown> = {}) => ({
 });
 
 const mockPrisma = {
-  child: { findUnique: jest.fn(), findFirst: jest.fn() },
+  child: { findUnique: jest.fn(), findFirst: jest.fn(), count: jest.fn() },
   mealComplex: { findMany: jest.fn() },
   mealComplexPrice: { findMany: jest.fn() },
   menuDay: { findMany: jest.fn() },
@@ -194,6 +194,15 @@ describe('MealOrdersService', () => {
       mockPrisma.child.findFirst.mockResolvedValue({ id: 'c1' });
       await service.create('c1', [order()], kgAdmin, BEFORE);
       expect(mockPrisma.charge.create).toHaveBeenCalled();
+    });
+
+    it('rejects an archived child', async () => {
+      mockPrisma.child.findFirst.mockResolvedValue({ id: 'c1' });
+      mockPrisma.child.count.mockResolvedValue(1);
+      await expect(
+        service.create('c1', [order()], kgAdmin, BEFORE),
+      ).rejects.toThrow(new BadRequestException('Child is archived'));
+      expect(mockPrisma.charge.create).not.toHaveBeenCalled();
     });
 
     it('404s cancelling an order of a child outside the scope', async () => {

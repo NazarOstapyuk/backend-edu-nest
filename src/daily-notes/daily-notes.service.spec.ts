@@ -125,7 +125,7 @@ const mockPrisma = {
   group: { findUnique: jest.fn(), findMany: jest.fn() },
   noteSet: { findMany: jest.fn() },
   noteQuestion: { findMany: jest.fn() },
-  child: { findMany: jest.fn(), findFirst: jest.fn() },
+  child: { findMany: jest.fn(), findFirst: jest.fn(), count: jest.fn() },
   noteAnswer: { findMany: jest.fn(), update: jest.fn(), create: jest.fn() },
   $queryRaw: jest.fn(),
   $transaction: jest.fn(),
@@ -493,6 +493,18 @@ describe('DailyNotesService', () => {
           valueNumber: '2.50',
         }) as object,
       });
+    });
+
+    it('rejects an archived child', async () => {
+      mockPrisma.child.count.mockResolvedValue(1);
+      await expect(
+        save(
+          dto([{ childId: 'c1', questionId: 'q2', value: 2.5 }]),
+          teacher,
+          NOW,
+        ),
+      ).rejects.toThrow(new BadRequestException('Child is archived'));
+      expect(mockPrisma.noteAnswer.create).not.toHaveBeenCalled();
     });
 
     it('rejects future days', async () => {

@@ -82,7 +82,7 @@ const dayRow = (
 
 const mockPrisma = {
   group: { findMany: jest.fn(), findFirst: jest.fn() },
-  child: { findMany: jest.fn() },
+  child: { findMany: jest.fn(), count: jest.fn() },
   subgroupMember: { findMany: jest.fn() },
   schoolLesson: {
     findUnique: jest.fn(),
@@ -414,6 +414,22 @@ describe('LessonsService', () => {
         new BadRequestException('Child is not in this subgroup'),
       );
       expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('rejects an archived child', async () => {
+      mockPrisma.child.count.mockResolvedValue(1);
+      await expect(
+        service.save(
+          'g1',
+          '2026-10-14',
+          1,
+          null,
+          { marks: [{ childId: 'c1', status: LessonStatus.present }] },
+          teacher,
+          TODAY,
+        ),
+      ).rejects.toThrow(new BadRequestException('Child is archived'));
+      expect(mockPrisma.lessonMark.create).not.toHaveBeenCalled();
     });
 
     it('creates the lesson, locks pupils, skips unchanged marks and voids changed ones', async () => {

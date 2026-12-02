@@ -45,7 +45,7 @@ const teacher = {
 
 const mockPrisma = {
   group: { findUnique: jest.fn(), findMany: jest.fn() },
-  child: { findMany: jest.fn() },
+  child: { findMany: jest.fn(), count: jest.fn() },
   dailyAttendance: {
     findMany: jest.fn(),
     create: jest.fn(),
@@ -381,6 +381,19 @@ describe('RegisterService', () => {
           TODAY,
         ),
       ).resolves.toBeDefined();
+    });
+
+    it('rejects an archived child', async () => {
+      mockPrisma.child.count.mockResolvedValue(1);
+      await expect(
+        service.save(
+          'g1',
+          { date: '2026-10-12', marks: [present('c1')] },
+          teacher,
+          TODAY,
+        ),
+      ).rejects.toThrow(new BadRequestException('Child is archived'));
+      expect(mockPrisma.dailyAttendance.create).not.toHaveBeenCalled();
     });
 
     it('uses the configured window', async () => {

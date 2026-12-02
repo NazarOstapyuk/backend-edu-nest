@@ -60,7 +60,7 @@ const scoped: AuthenticatedUser = {
 };
 
 const mockPrisma = {
-  child: { findUnique: jest.fn(), findFirst: jest.fn() },
+  child: { findUnique: jest.fn(), findFirst: jest.fn(), count: jest.fn() },
   classGroup: { findFirst: jest.fn() },
   direction: { findUnique: jest.fn() },
   tariff: { findUnique: jest.fn() },
@@ -109,6 +109,7 @@ describe('PackagesService', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockPrisma.child.count.mockResolvedValue(0);
     mockPrisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
       fn(mockPrisma),
     );
@@ -170,6 +171,16 @@ describe('PackagesService', () => {
         createdById: 'u1',
         id: charge.data.sourceId,
       });
+    });
+
+    it('rejects an archived child', async () => {
+      mockPrisma.tariff.findUnique.mockResolvedValue(tariff());
+      mockPrisma.child.count.mockResolvedValue(1);
+
+      await expect(service.purchase('child-1', dto, actor)).rejects.toThrow(
+        'Child is archived',
+      );
+      expect(mockPrisma.package.create).not.toHaveBeenCalled();
     });
 
     it('applies the child discount for the direction', async () => {

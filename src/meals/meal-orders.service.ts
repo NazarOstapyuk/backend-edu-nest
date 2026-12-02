@@ -1,3 +1,4 @@
+import { assertNotArchived } from '../children/archive-guard';
 import {
   BadRequestException,
   Injectable,
@@ -119,6 +120,7 @@ export class MealOrdersService {
         select: childGroupSelect,
       });
       if (!locked) throw new NotFoundException('Child not found');
+      await assertNotArchived(tx, childId);
       const group = locked.group;
       if (!group) throw new BadRequestException('Child has no group');
       const category = group.mealPriceCategory;

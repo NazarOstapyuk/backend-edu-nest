@@ -15,7 +15,7 @@ const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
 const d = (value: string) => new Prisma.Decimal(value);
 
 const mockPrisma = {
-  child: { findUnique: jest.fn(), findFirst: jest.fn() },
+  child: { findUnique: jest.fn(), findFirst: jest.fn(), count: jest.fn() },
   tariff: { findUnique: jest.fn() },
   adaptationVisit: {
     findMany: jest.fn(),
@@ -79,6 +79,7 @@ describe('AdaptationService', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockPrisma.child.count.mockResolvedValue(0);
     mockPrisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
       fn(mockPrisma),
     );
@@ -118,6 +119,16 @@ describe('AdaptationService', () => {
       id: chargeData.sourceId,
     });
     expect(visitData.ratePerHour.toFixed(2)).toBe('200.00');
+  });
+
+  it('rejects an archived child', async () => {
+    mockPrisma.tariff.findUnique.mockResolvedValue(tariff());
+    mockPrisma.child.count.mockResolvedValue(1);
+
+    await expect(
+      service.create('child-1', dto, 'u1', fullAdmin),
+    ).rejects.toThrow('Child is archived');
+    expect(mockPrisma.adaptationVisit.create).not.toHaveBeenCalled();
   });
 
   it('uses an explicit rate when given', async () => {

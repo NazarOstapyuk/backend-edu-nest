@@ -1,3 +1,4 @@
+import { assertNotArchived } from '../children/archive-guard';
 import {
   BadRequestException,
   Injectable,
@@ -153,6 +154,7 @@ export class EnrollmentsService {
         select: { group: { select: { institutionId: true } } },
       });
       if (!fresh) throw new NotFoundException('Child not found');
+      await assertNotArchived(tx, childId);
       if (
         tariff.institutionId !== null &&
         tariff.institutionId !== (fresh.group?.institutionId ?? null)

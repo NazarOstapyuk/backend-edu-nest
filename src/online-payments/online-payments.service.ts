@@ -1,3 +1,4 @@
+import { assertNotArchived } from '../children/archive-guard';
 import {
   BadGatewayException,
   BadRequestException,
@@ -134,6 +135,7 @@ export class OnlinePaymentsService {
       select: { firstName: true, lastName: true },
     });
     if (!child) throw new NotFoundException('Child not found');
+    await assertNotArchived(this.prisma, childId);
 
     const rowId = randomUUID();
     const created = await this.createProviderInvoice({
@@ -226,6 +228,7 @@ export class OnlinePaymentsService {
       select: { id: true },
     });
     if (!child) throw new NotFoundException('Child not found');
+    await assertNotArchived(this.prisma, childId);
 
     const { key, hash } = newLinkKey();
     const expiresAt = linkExpiresAt(new Date());
@@ -328,6 +331,7 @@ export class OnlinePaymentsService {
       throw new BadRequestException('Payment request is not open');
     }
 
+    await assertNotArchived(this.prisma, request.childId);
     const amountKop = toKopecks(request.amount);
     const rowId = randomUUID();
     const created = await this.createProviderInvoice({

@@ -39,7 +39,7 @@ const d = (value: string) => new Prisma.Decimal(value);
 const HOUR = 60 * 60 * 1000;
 
 const mockPrisma = {
-  child: { findFirst: jest.fn(), findUnique: jest.fn() },
+  child: { findFirst: jest.fn(), findUnique: jest.fn(), count: jest.fn() },
   user: { findUnique: jest.fn() },
   paymentRequest: {
     create: jest.fn(),
@@ -185,6 +185,7 @@ describe('OnlinePaymentsService', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockPrisma.child.count.mockResolvedValue(0);
     errorLog = jest
       .spyOn(Logger.prototype, 'error')
       .mockImplementation(() => undefined);
@@ -670,6 +671,17 @@ describe('OnlinePaymentsService', () => {
   });
 
   describe('payFromCabinet', () => {
+    it('rejects an archived child before calling the provider', async () => {
+      mockPrisma.child.count.mockResolvedValue(1);
+      await expect(
+        service.payFromCabinet('parent-1', 'child-1', {
+          category: FinanceCategory.meals,
+          amount: '250.50',
+        }),
+      ).rejects.toThrow('Child is archived');
+      expect(mockProvider.createInvoice).not.toHaveBeenCalled();
+    });
+
     it('creates the provider invoice first, then the request and the row', async () => {
       const result = await service.payFromCabinet('parent-1', 'child-1', {
         category: FinanceCategory.meals,
@@ -678,7 +690,11 @@ describe('OnlinePaymentsService', () => {
 
       expect(result).toEqual({ pageUrl: 'http://pay/inv-new' });
       expect(mockPrisma.child.findFirst).toHaveBeenCalledWith({
-        where: { id: 'child-1', parents: { some: { id: 'parent-1' } } },
+        where: {
+          id: 'child-1',
+          archivedAt: null,
+          parents: { some: { id: 'parent-1' } },
+        },
         select: { id: true },
       });
       const input = arg<CreateInvoiceInput>(mockProvider.createInvoice);
@@ -850,6 +866,17 @@ describe('OnlinePaymentsService', () => {
   });
 
   describe('createLink', () => {
+    it('rejects an archived child', async () => {
+      mockPrisma.child.count.mockResolvedValue(1);
+      await expect(
+        service.createLink(admin, 'child-1', {
+          category: FinanceCategory.meals,
+          amount: '300.00',
+        }),
+      ).rejects.toThrow('Child is archived');
+      expect(mockPrisma.paymentRequest.create).not.toHaveBeenCalled();
+    });
+
     it('creates a 7-day link request storing only the key hash', async () => {
       const result = await service.createLink(admin, 'child-1', {
         category: FinanceCategory.meals,

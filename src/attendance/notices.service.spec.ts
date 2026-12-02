@@ -30,7 +30,7 @@ const notice = (over: Record<string, unknown> = {}) => ({
 });
 
 const mockPrisma = {
-  child: { findFirst: jest.fn() },
+  child: { findFirst: jest.fn(), count: jest.fn() },
   absenceReason: { findFirst: jest.fn() },
   absenceNotice: {
     findMany: jest.fn(),
@@ -115,6 +115,7 @@ describe('NoticesService', () => {
       ).toEqual({
         status: undefined,
         child: {
+          archivedAt: null,
           groupId: 'g1',
           group: { institutionId: { in: ['inst-k'] } },
         },
@@ -126,7 +127,10 @@ describe('NoticesService', () => {
       await service.list({}, admin);
       expect(
         firstArg<{ where: object }>(mockPrisma.absenceNotice.findMany).where,
-      ).toEqual({ status: undefined, child: {} });
+      ).toEqual({
+        status: undefined,
+        child: { archivedAt: null },
+      });
     });
 
     it('reports a notice outside the scope as not found', async () => {
@@ -267,6 +271,14 @@ describe('NoticesService', () => {
       await expect(
         service.createForParent('p1', 'c1', dto, TODAY),
       ).rejects.toThrow(new BadRequestException('Absence reason not found'));
+    });
+
+    it('rejects an archived child', async () => {
+      mockPrisma.child.count.mockResolvedValue(1);
+      await expect(
+        service.createForParent('p1', 'c1', dto, TODAY),
+      ).rejects.toThrow(new BadRequestException('Child is archived'));
+      expect(mockPrisma.absenceNotice.create).not.toHaveBeenCalled();
     });
 
     it('locks the child before checking overlaps and rejects an overlap', async () => {

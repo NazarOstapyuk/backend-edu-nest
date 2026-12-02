@@ -25,7 +25,7 @@ const mockPrisma = {
   },
   user: { findMany: jest.fn() },
   tariff: { findUnique: jest.fn() },
-  child: { findUnique: jest.fn() },
+  child: { findUnique: jest.fn(), count: jest.fn() },
   lesson: { count: jest.fn() },
   salaryRate: { count: jest.fn() },
   $transaction: jest.fn(),
@@ -58,6 +58,7 @@ describe('ClassGroupsService', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockPrisma.child.count.mockResolvedValue(0);
     mockPrisma.$transaction.mockImplementation((ops: unknown[]) =>
       Promise.all(ops),
     );
@@ -243,6 +244,20 @@ describe('ClassGroupsService', () => {
           'u1',
         ),
       ).rejects.toThrow('Child is already a member of this group');
+    });
+
+    it('rejects an archived child', async () => {
+      mockPrisma.child.findUnique.mockResolvedValue({ id: 'c1' });
+      mockPrisma.child.count.mockResolvedValue(1);
+
+      await expect(
+        service.addMember(
+          'g1',
+          { childId: 'c1', startDate: '2026-10-01' },
+          'u1',
+        ),
+      ).rejects.toThrow('Child is archived');
+      expect(mockPrisma.classGroupMember.create).not.toHaveBeenCalled();
     });
 
     it('adds a member', async () => {

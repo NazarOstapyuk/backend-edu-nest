@@ -1,3 +1,4 @@
+import { assertNotArchived } from '../children/archive-guard';
 import {
   BadRequestException,
   ForbiddenException,
@@ -292,6 +293,7 @@ export class RegisterService {
     if (ids.length) {
       await this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM "Child" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
+        await assertNotArchived(tx, ids);
         const active = await tx.dailyAttendance.findMany({
           where: { childId: { in: ids }, date, voidedAt: null },
         });

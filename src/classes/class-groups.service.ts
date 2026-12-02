@@ -1,3 +1,4 @@
+import { assertNotArchived } from '../children/archive-guard';
 import {
   BadRequestException,
   Injectable,
@@ -160,6 +161,7 @@ export class ClassGroupsService {
       where: { id: dto.childId },
     });
     if (!child) throw new NotFoundException('Child not found');
+    await assertNotArchived(this.prisma, dto.childId);
     const startDate = toDay(dto.startDate);
     const existing = await this.prisma.classGroupMember.findMany({
       where: { classGroupId: groupId, childId: dto.childId },

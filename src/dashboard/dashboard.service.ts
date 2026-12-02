@@ -129,7 +129,10 @@ export class DashboardService {
     if (can(user, PermissionArea.register)) {
       add(async () => {
         const count = await this.prisma.absenceNotice.count({
-          where: { status: NoticeStatus.pending, child: childScope },
+          where: {
+            status: NoticeStatus.pending,
+            child: { AND: [childScope, { archivedAt: null }] },
+          },
         });
         result.notices = { count };
       });

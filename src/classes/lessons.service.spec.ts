@@ -48,7 +48,7 @@ const mockPrisma = {
     update: jest.fn(),
   },
   classGroupMember: { findMany: jest.fn(), findFirst: jest.fn() },
-  child: { findMany: jest.fn() },
+  child: { findMany: jest.fn(), count: jest.fn() },
   package: {
     findMany: jest.fn(),
     findFirst: jest.fn(),
@@ -109,6 +109,7 @@ describe('LessonsService.mark', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockPrisma.child.count.mockResolvedValue(0);
     mockPrisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
       fn(mockPrisma),
     );
@@ -185,6 +186,21 @@ describe('LessonsService.mark', () => {
         TODAY,
       ),
     ).rejects.toThrow('Invalid date');
+  });
+
+  it('rejects an archived child', async () => {
+    mockPrisma.child.count.mockResolvedValue(1);
+
+    await expect(
+      service.mark(
+        'g1',
+        '2026-10-11',
+        mark(AttendanceStatus.present),
+        admin,
+        TODAY,
+      ),
+    ).rejects.toThrow('Child is archived');
+    expect(mockPrisma.lessonAttendance.create).not.toHaveBeenCalled();
   });
 
   it('rejects duplicate children', async () => {
@@ -903,6 +919,7 @@ describe('LessonsService.getRoster', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockPrisma.child.count.mockResolvedValue(0);
     const module = await Test.createTestingModule({
       providers: [
         LessonsService,

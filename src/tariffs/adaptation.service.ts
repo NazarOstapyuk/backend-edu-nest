@@ -1,3 +1,4 @@
+import { assertNotArchived } from '../children/archive-guard';
 import {
   BadRequestException,
   Injectable,
@@ -111,6 +112,7 @@ export class AdaptationService {
 
     const visitId = randomUUID();
     await this.prisma.$transaction(async (tx) => {
+      await assertNotArchived(tx, childId);
       const charge = await tx.charge.create({
         data: {
           childId,

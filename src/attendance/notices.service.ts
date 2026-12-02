@@ -1,3 +1,4 @@
+import { assertNotArchived } from '../children/archive-guard';
 import { cancelOrdersForNoticeInTx } from '../meals/notice-orders';
 import {
   BadRequestException,
@@ -62,6 +63,7 @@ export class NoticesService {
       where: {
         status: query.status,
         child: {
+          archivedAt: null,
           ...(query.groupId ? { groupId: query.groupId } : {}),
           ...childScopeWhere(scopeIds(user)),
         },
@@ -186,6 +188,7 @@ export class NoticesService {
     if (!reason) throw new BadRequestException('Absence reason not found');
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Child" WHERE id = ${childId} FOR UPDATE`;
+      await assertNotArchived(tx, childId);
       const overlap = await tx.absenceNotice.findFirst({
         where: {
           childId,

@@ -1,3 +1,4 @@
+import { assertNotArchived } from '../children/archive-guard';
 import { randomUUID } from 'crypto';
 import {
   BadRequestException,
@@ -313,6 +314,7 @@ export class LessonsService {
       }
       if (!ids.length) return;
       await tx.$queryRaw`SELECT id FROM "Child" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
+      await assertNotArchived(tx, ids);
       const active = await tx.lessonMark.findMany({
         where: { lessonId, childId: { in: ids }, voidedAt: null },
       });

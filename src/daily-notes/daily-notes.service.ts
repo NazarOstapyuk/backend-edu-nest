@@ -1,3 +1,4 @@
+import { assertNotArchived } from '../children/archive-guard';
 import {
   BadRequestException,
   ForbiddenException,
@@ -338,6 +339,7 @@ export class DailyNotesService {
       const childIds = [...new Set(dto.answers.map((a) => a.childId))].sort();
       await this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM "Child" WHERE id IN (${Prisma.join(childIds)}) ORDER BY id FOR UPDATE`;
+        await assertNotArchived(tx, childIds);
         const members = await tx.child.findMany({
           where: { id: { in: childIds } },
           select: { id: true, groupId: true },
