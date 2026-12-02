@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { PermissionArea, PermissionLevel, Role } from '@prisma/client';
@@ -16,6 +17,8 @@ import { Permission } from '../common/decorators/permission.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import type { AuthenticatedUser } from '../common/types/authenticated-user.type';
 import { ChildrenService } from './children.service';
+import { ArchiveChildDto } from './dto/archive-child.dto';
+import { ListChildrenDto } from './dto/list-children.dto';
 import { CreateChildDto } from './dto/create-child.dto';
 import { UpdateChildDto } from './dto/update-child.dto';
 
@@ -33,8 +36,36 @@ export class ChildrenController {
   }
 
   @Get()
-  findAll(@CurrentUser() user: AuthenticatedUser) {
-    return this.childrenService.findAll(user);
+  findAll(
+    @Query() query: ListChildrenDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.childrenService.findAll(user, query.archived === 'true');
+  }
+
+  @Permission(PermissionArea.children, PermissionLevel.edit)
+  @Get(':id/archive-check')
+  archiveCheck(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.childrenService.archiveCheck(id, user);
+  }
+
+  @Permission(PermissionArea.children, PermissionLevel.edit)
+  @Post(':id/archive')
+  archive(
+    @Param('id') id: string,
+    @Body() dto: ArchiveChildDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.childrenService.archive(id, dto, user);
+  }
+
+  @Permission(PermissionArea.children, PermissionLevel.edit)
+  @Post(':id/restore')
+  restore(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.childrenService.restore(id, user);
   }
 
   @Permission(PermissionArea.children, PermissionLevel.edit)

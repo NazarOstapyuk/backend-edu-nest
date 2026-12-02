@@ -5,6 +5,7 @@ import {
   Gender,
   GroupKind,
   PermissionLevel,
+  Prisma,
   Role,
 } from '@prisma/client';
 import type { AuthenticatedUser } from '../common/types/authenticated-user.type';
@@ -17,7 +18,7 @@ const mockPrisma = {
   $transaction: jest.fn(),
   $queryRaw: jest.fn(),
   institution: { findUnique: jest.fn() },
-  mealOrder: { findFirst: jest.fn() },
+  mealOrder: { findFirst: jest.fn(), findMany: jest.fn() },
   child: {
     create: jest.fn(),
     findMany: jest.fn(),
@@ -27,11 +28,11 @@ const mockPrisma = {
   },
   user: { findMany: jest.fn() },
   group: { findUnique: jest.fn() },
-  charge: { count: jest.fn() },
+  charge: { count: jest.fn(), findMany: jest.fn() },
   payment: { count: jest.fn() },
-  enrollment: { count: jest.fn(), findFirst: jest.fn() },
+  enrollment: { count: jest.fn(), findFirst: jest.fn(), findMany: jest.fn() },
   adaptationVisit: { count: jest.fn() },
-  classGroupMember: { count: jest.fn() },
+  classGroupMember: { count: jest.fn(), updateMany: jest.fn() },
   lessonAttendance: { count: jest.fn() },
   package: { count: jest.fn() },
   packageDiscount: { count: jest.fn().mockResolvedValue(0) },
@@ -145,6 +146,7 @@ describe('ChildrenService', () => {
               institution: { select: { id: true, name: true, type: true } },
             },
           },
+          archivedBy: { select: { id: true, firstName: true, lastName: true } },
           parents: { omit: { password: true, refreshToken: true } },
           subscriptions: {
             include: { subscriptionType: true },
@@ -252,13 +254,14 @@ describe('ChildrenService', () => {
       const result = await service.findAll(fullAdmin);
       expect(result).toEqual(children);
       expect(mockPrisma.child.findMany).toHaveBeenCalledWith({
-        where: {},
+        where: { archivedAt: null },
         include: {
           group: {
             include: {
               institution: { select: { id: true, name: true, type: true } },
             },
           },
+          archivedBy: { select: { id: true, firstName: true, lastName: true } },
           parents: { omit: { password: true, refreshToken: true } },
           subscriptions: {
             include: { subscriptionType: true },
@@ -312,6 +315,7 @@ describe('ChildrenService', () => {
               institution: { select: { id: true, name: true, type: true } },
             },
           },
+          archivedBy: { select: { id: true, firstName: true, lastName: true } },
           parents: { omit: { password: true, refreshToken: true } },
           subscriptions: {
             include: { subscriptionType: true },
@@ -527,7 +531,7 @@ describe('ChildrenService', () => {
       mockPrisma.package.count.mockResolvedValue(0);
 
       await expect(service.delete('child-1', fullAdmin)).rejects.toThrow(
-        'Cannot delete: child has financial records',
+        'Cannot delete: child has records',
       );
       expect(mockPrisma.child.delete).not.toHaveBeenCalled();
     });
@@ -593,7 +597,7 @@ describe('ChildrenService', () => {
       mockPrisma.lessonMark.count.mockResolvedValue(0);
 
       await expect(service.delete('child-1', fullAdmin)).rejects.toThrow(
-        'Cannot delete: child has financial records',
+        'Cannot delete: child has records',
       );
       expect(mockPrisma.child.delete).not.toHaveBeenCalled();
     });
@@ -613,7 +617,7 @@ describe('ChildrenService', () => {
       mockPrisma.lessonMark.count.mockResolvedValue(0);
 
       await expect(service.delete('child-1', fullAdmin)).rejects.toThrow(
-        'Cannot delete: child has financial records',
+        'Cannot delete: child has records',
       );
       expect(mockPrisma.child.delete).not.toHaveBeenCalled();
     });
@@ -633,7 +637,7 @@ describe('ChildrenService', () => {
       mockPrisma.lessonMark.count.mockResolvedValue(1);
 
       await expect(service.delete('child-1', fullAdmin)).rejects.toThrow(
-        'Cannot delete: child has financial records',
+        'Cannot delete: child has records',
       );
       expect(mockPrisma.child.delete).not.toHaveBeenCalled();
     });
@@ -653,7 +657,7 @@ describe('ChildrenService', () => {
       mockPrisma.lessonMark.count.mockResolvedValue(0);
 
       await expect(service.delete('child-1', fullAdmin)).rejects.toThrow(
-        'Cannot delete: child has financial records',
+        'Cannot delete: child has records',
       );
       expect(mockPrisma.child.delete).not.toHaveBeenCalled();
     });
@@ -679,7 +683,7 @@ describe('ChildrenService', () => {
       mockPrisma.paymentRequest.count.mockResolvedValue(1);
 
       await expect(service.delete('child-1', fullAdmin)).rejects.toThrow(
-        'Cannot delete: child has financial records',
+        'Cannot delete: child has records',
       );
       expect(mockPrisma.child.delete).not.toHaveBeenCalled();
     });
@@ -705,7 +709,7 @@ describe('ChildrenService', () => {
       mockPrisma.noteAnswer.count.mockResolvedValue(1);
 
       await expect(service.delete('child-1', fullAdmin)).rejects.toThrow(
-        'Cannot delete: child has financial records',
+        'Cannot delete: child has records',
       );
       expect(mockPrisma.noteAnswer.count).toHaveBeenCalledWith({
         where: { childId: 'child-1' },
@@ -721,6 +725,196 @@ describe('ChildrenService', () => {
       );
 
       expect(mockPrisma.child.delete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('archive', () => {
+    const anyDate = expect.any(Date) as Date;
+    const scoped = { id: 'c1', group: { institutionId: 'i1' }, parents: [] };
+    const open = { archivedAt: null, archiveReason: null };
+
+    const clean = () => {
+      mockPrisma.charge.findMany.mockResolvedValue([]);
+      mockPrisma.enrollment.findMany.mockResolvedValue([]);
+      mockPrisma.mealOrder.findMany.mockResolvedValue([]);
+    };
+
+    beforeEach(() => {
+      clean();
+      mockPrisma.child.update.mockResolvedValue({ id: 'c1' });
+    });
+
+    it('check returns blockers from loaded records', async () => {
+      mockPrisma.child.findUnique.mockResolvedValue(scoped);
+      mockPrisma.charge.findMany.mockResolvedValue([
+        {
+          id: 'ch1',
+          amount: new Prisma.Decimal('100.00'),
+          voidedAt: null,
+          allocations: [],
+        },
+      ]);
+
+      const result = await service.archiveCheck('c1', fullAdmin);
+
+      expect(result).toEqual({
+        canArchive: false,
+        blockers: [{ type: 'debt', amount: '100.00' }],
+      });
+    });
+
+    it('check says canArchive for a clean child', async () => {
+      mockPrisma.child.findUnique.mockResolvedValue(scoped);
+
+      await expect(service.archiveCheck('c1', fullAdmin)).resolves.toEqual({
+        canArchive: true,
+        blockers: [],
+      });
+    });
+
+    it('refuses with blockers under the lock', async () => {
+      mockPrisma.child.findUnique
+        .mockResolvedValueOnce(scoped)
+        .mockResolvedValueOnce(open);
+      mockPrisma.mealOrder.findMany.mockResolvedValue([
+        { date: new Date('2999-01-05'), cancelledAt: null },
+      ]);
+
+      let error: BadRequestException | undefined;
+      try {
+        await service.archive('c1', {}, fullAdmin);
+      } catch (e) {
+        error = e as BadRequestException;
+      }
+
+      expect(error?.getResponse()).toEqual({
+        message: 'Child cannot be archived',
+        blockers: [{ type: 'meal_orders', dates: ['2999-01-05'] }],
+      });
+      expect(mockPrisma.$queryRaw).toHaveBeenCalled();
+      expect(mockPrisma.child.update).not.toHaveBeenCalled();
+    });
+
+    it('archives: locks, ends memberships, revokes links, audits', async () => {
+      mockPrisma.child.findUnique
+        .mockResolvedValueOnce(scoped)
+        .mockResolvedValueOnce(open);
+
+      await service.archive('c1', { reason: '  Left  ' }, fullAdmin);
+
+      const lock = (
+        mockPrisma.$queryRaw.mock.calls[0] as [TemplateStringsArray]
+      )[0].join('?');
+      expect(lock).toContain('"Child"');
+      expect(lock).toContain('FOR UPDATE');
+      expect(mockPrisma.classGroupMember.updateMany).toHaveBeenCalledWith({
+        where: {
+          childId: 'c1',
+          OR: [{ endDate: null }, { endDate: { gt: anyDate } }],
+        },
+        data: { endDate: anyDate },
+      });
+      expect(mockPrisma.child.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'c1' },
+          data: {
+            archivedAt: anyDate,
+            archivedById: 'a0',
+            archiveReason: 'Left',
+          },
+        }),
+      );
+      expect(mockAudit.recordChange).toHaveBeenCalledWith(
+        mockPrisma,
+        expect.objectContaining({
+          entityType: 'children',
+          entityId: 'c1',
+          action: 'update',
+          before: { archivedAt: null, archiveReason: null },
+          after: { archivedAt: anyDate, archiveReason: 'Left' },
+          fields: ['archivedAt', 'archiveReason'],
+        }),
+      );
+    });
+
+    it('refuses an archived child', async () => {
+      mockPrisma.child.findUnique
+        .mockResolvedValueOnce(scoped)
+        .mockResolvedValueOnce({ archivedAt: new Date(), archiveReason: null });
+
+      await expect(service.archive('c1', {}, fullAdmin)).rejects.toThrow(
+        'Child is archived',
+      );
+      expect(mockPrisma.child.update).not.toHaveBeenCalled();
+    });
+
+    it('restores and can archive again', async () => {
+      const archived = { archivedAt: new Date(), archiveReason: 'x' };
+      mockPrisma.child.findUnique
+        .mockResolvedValueOnce(scoped)
+        .mockResolvedValueOnce(archived)
+        .mockResolvedValueOnce(scoped)
+        .mockResolvedValueOnce(open);
+
+      await service.restore('c1', fullAdmin);
+      expect(mockPrisma.child.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { archivedAt: null, archivedById: null, archiveReason: null },
+        }),
+      );
+      expect(mockAudit.recordChange).toHaveBeenCalledWith(
+        mockPrisma,
+        expect.objectContaining({
+          before: archived,
+          after: { archivedAt: null, archiveReason: null },
+        }),
+      );
+
+      await expect(service.archive('c1', {}, fullAdmin)).resolves.toBeDefined();
+    });
+
+    it('refuses to restore a child that is not archived', async () => {
+      mockPrisma.child.findUnique
+        .mockResolvedValueOnce(scoped)
+        .mockResolvedValueOnce(open);
+
+      await expect(service.restore('c1', fullAdmin)).rejects.toThrow(
+        'Child is not archived',
+      );
+    });
+
+    it('hides a child outside the scope', async () => {
+      mockPrisma.child.findUnique.mockResolvedValue({
+        id: 'c1',
+        group: { institutionId: 'inst-s' },
+        parents: [],
+      });
+      const kgAdmin: AuthenticatedUser = {
+        ...fullAdmin,
+        accessScope: AccessScope.institutions,
+        institutionIds: ['inst-k'],
+        scopeInstitutionIds: ['inst-k'],
+      };
+
+      await expect(service.archiveCheck('c1', kgAdmin)).rejects.toThrow(
+        'Child not found',
+      );
+      await expect(service.archive('c1', {}, kgAdmin)).rejects.toThrow(
+        'Child not found',
+      );
+      await expect(service.restore('c1', kgAdmin)).rejects.toThrow(
+        'Child not found',
+      );
+    });
+
+    it('lists archived children only with archived=true', async () => {
+      mockPrisma.child.findMany.mockResolvedValue([]);
+
+      await service.findAll(fullAdmin, true);
+
+      expect(mockPrisma.child.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { archivedAt: { not: null } } }),
+      );
     });
   });
 
@@ -748,7 +942,10 @@ describe('ChildrenService', () => {
       await service.findAll(kgAdmin);
       expect(mockPrisma.child.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { group: { institutionId: { in: ['inst-k'] } } },
+          where: {
+            group: { institutionId: { in: ['inst-k'] } },
+            archivedAt: null,
+          },
         }),
       );
     });

@@ -12,11 +12,33 @@ import { findInstitution } from '../institutions/institution-checks';
 import { assertChildrenCanMove } from '../institutions/move-guard';
 import { PrismaService } from '../prisma/prisma.service';
 import { kyivToday } from '../tariffs/dates';
+import {
+  ArchiveBlocker,
+  archiveBlockers,
+  normalizeArchiveReason,
+} from './archive-calc';
+import { ArchiveChildDto } from './dto/archive-child.dto';
 import { CreateChildDto } from './dto/create-child.dto';
 import { UpdateChildDto } from './dto/update-child.dto';
 
 const groupInclude = {
   include: { institution: { select: { id: true, name: true, type: true } } },
+} as const;
+
+const archivedBySelect = {
+  select: { id: true, firstName: true, lastName: true },
+} as const;
+
+const ARCHIVE_FIELDS = ['archivedAt', 'archiveReason'] as const;
+
+const viewInclude = {
+  group: groupInclude,
+  archivedBy: archivedBySelect,
+  parents: { omit: { password: true, refreshToken: true } },
+  subscriptions: {
+    include: { subscriptionType: true },
+    orderBy: { createdAt: 'desc' },
+  },
 } as const;
 
 const CHILD_FIELDS = [
@@ -118,14 +140,7 @@ export class ChildrenService {
           ? { connect: dto.parentIds.map((id) => ({ id })) }
           : undefined,
       },
-      include: {
-        group: groupInclude,
-        parents: { omit: { password: true, refreshToken: true } },
-        subscriptions: {
-          include: { subscriptionType: true },
-          orderBy: { createdAt: 'desc' },
-        },
-      },
+      include: viewInclude,
     });
     await this.audit.recordChange(this.prisma, {
       actorId: user.id,
@@ -139,17 +154,13 @@ export class ChildrenService {
     return created;
   }
 
-  async findAll(user: AuthenticatedUser) {
+  async findAll(user: AuthenticatedUser, archived = false) {
     return this.prisma.child.findMany({
-      where: childScopeWhere(scopeIds(user)),
-      include: {
-        group: groupInclude,
-        parents: { omit: { password: true, refreshToken: true } },
-        subscriptions: {
-          include: { subscriptionType: true },
-          orderBy: { createdAt: 'desc' },
-        },
+      where: {
+        ...childScopeWhere(scopeIds(user)),
+        archivedAt: archived ? { not: null } : null,
       },
+      include: viewInclude,
     });
   }
 
@@ -209,14 +220,7 @@ export class ChildrenService {
             ? { set: dto.parentIds.map((id) => ({ id })) }
             : undefined,
         },
-        include: {
-          group: groupInclude,
-          parents: { omit: { password: true, refreshToken: true } },
-          subscriptions: {
-            include: { subscriptionType: true },
-            orderBy: { createdAt: 'desc' },
-          },
-        },
+        include: viewInclude,
       });
       await this.audit.recordChange(tx, {
         actorId: user.id,
@@ -226,6 +230,116 @@ export class ChildrenService {
         before: childAudit(before),
         after: childAudit(updated),
         fields: CHILD_FIELDS,
+      });
+      return updated;
+    });
+  }
+
+  private async loadBlockers(
+    db: Pick<PrismaService, 'charge' | 'enrollment' | 'mealOrder'>,
+    childId: string,
+  ): Promise<ArchiveBlocker[]> {
+    const today = kyivToday();
+    const [charges, enrollments, mealOrders] = await Promise.all([
+      db.charge.findMany({
+        where: { childId, voidedAt: null },
+        include: { allocations: true },
+      }),
+      db.enrollment.findMany({
+        where: { childId },
+        include: { tariff: { select: { id: true, name: true } } },
+      }),
+      db.mealOrder.findMany({
+        where: { childId, cancelledAt: null, date: { gte: today } },
+      }),
+    ]);
+    return archiveBlockers({ charges, enrollments, mealOrders, today });
+  }
+
+  async archiveCheck(id: string, user: AuthenticatedUser) {
+    await this.loadScopedChild(id, scopeIds(user));
+    const blockers = await this.loadBlockers(this.prisma, id);
+    return { canArchive: blockers.length === 0, blockers };
+  }
+
+  async archive(id: string, dto: ArchiveChildDto, user: AuthenticatedUser) {
+    await this.loadScopedChild(id, scopeIds(user));
+    const reason = normalizeArchiveReason(dto.reason);
+    const today = kyivToday();
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Child" WHERE id = ${id} FOR UPDATE`;
+      const current = await tx.child.findUnique({
+        where: { id },
+        select: { archivedAt: true, archiveReason: true },
+      });
+      if (!current) throw new NotFoundException('Child not found');
+      if (current.archivedAt) {
+        throw new BadRequestException('Child is archived');
+      }
+      const blockers = await this.loadBlockers(tx, id);
+      if (blockers.length > 0) {
+        throw new BadRequestException({
+          message: 'Child cannot be archived',
+          blockers,
+        });
+      }
+      const now = new Date();
+      await tx.classGroupMember.updateMany({
+        where: {
+          childId: id,
+          OR: [{ endDate: null }, { endDate: { gt: today } }],
+        },
+        data: { endDate: today },
+      });
+      const updated = await tx.child.update({
+        where: { id },
+        data: { archivedAt: now, archivedById: user.id, archiveReason: reason },
+        include: viewInclude,
+      });
+      await this.audit.recordChange(tx, {
+        actorId: user.id,
+        entityType: 'children',
+        entityId: id,
+        action: AuditAction.update,
+        before: {
+          archivedAt: current.archivedAt,
+          archiveReason: current.archiveReason,
+        },
+        after: { archivedAt: now, archiveReason: reason },
+        fields: ARCHIVE_FIELDS,
+      });
+      return updated;
+    });
+  }
+
+  async restore(id: string, user: AuthenticatedUser) {
+    await this.loadScopedChild(id, scopeIds(user));
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Child" WHERE id = ${id} FOR UPDATE`;
+      const current = await tx.child.findUnique({
+        where: { id },
+        select: { archivedAt: true, archiveReason: true },
+      });
+      if (!current) throw new NotFoundException('Child not found');
+      if (!current.archivedAt) {
+        throw new BadRequestException('Child is not archived');
+      }
+      const updated = await tx.child.update({
+        where: { id },
+        data: { archivedAt: null, archivedById: null, archiveReason: null },
+        include: viewInclude,
+      });
+      await this.audit.recordChange(tx, {
+        actorId: user.id,
+        entityType: 'children',
+        entityId: id,
+        action: AuditAction.update,
+        before: {
+          archivedAt: current.archivedAt,
+          archiveReason: current.archiveReason,
+        },
+        after: { archivedAt: null, archiveReason: null },
+        fields: ARCHIVE_FIELDS,
       });
       return updated;
     });
@@ -250,9 +364,7 @@ export class ChildrenService {
       this.prisma.noteAnswer.count({ where: { childId: id } }),
     ]);
     if (counts.some((count) => count > 0)) {
-      throw new BadRequestException(
-        'Cannot delete: child has financial records',
-      );
+      throw new BadRequestException('Cannot delete: child has records');
     }
     await this.prisma.child.delete({ where: { id } });
     await this.audit.recordChange(this.prisma, {
